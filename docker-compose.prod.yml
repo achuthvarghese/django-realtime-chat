@@ -5,7 +5,19 @@
 # The app is published only on 127.0.0.1:8000, for the Cloudflare Tunnel.
 # See docs/deploy.md.
 
+# Containers run with a read-only root filesystem, no Linux capabilities and
+# no privilege escalation. Only the named volumes (and /tmp) are writable.
+x-hardened: &hardened
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+
 x-relay: &relay
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
   image: ghcr.io/${RELAY_IMAGE_OWNER:?set RELAY_IMAGE_OWNER in .env}/relay:${RELAY_VERSION:?set RELAY_VERSION}
   env_file: .env
   networks: [internal]
@@ -42,16 +54,21 @@ services:
         required: false
 
   redis:
+    <<: *hardened
     image: redis:7-alpine
     restart: unless-stopped
+    user: redis
+    # The password goes into a config file on tmpfs (mode 600), not onto the
+    # command line, so it isn't visible in `ps` or `docker top`.
     command:
       - sh
       - -c
-      - exec redis-server --appendonly yes --requirepass "$$REDIS_PASSWORD"
+      - umask 077 && printf 'requirepass %s\n' "$$REDIS_PASSWORD" > /tmp/redis.conf && exec redis-server /tmp/redis.conf --appendonly yes
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?set REDIS_PASSWORD in .env}
+      REDISCLI_AUTH: ${REDIS_PASSWORD}
     healthcheck:
-      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -64,6 +81,8 @@ services:
     image: postgres:17-alpine
     profiles: [postgres]
     restart: unless-stopped
+    # The postgres entrypoint needs its capabilities, so no cap_drop here.
+    security_opt: ["no-new-privileges:true"]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-relay}
       POSTGRES_USER: ${POSTGRES_USER:-relay}

@@ -31,13 +31,24 @@ export RELAY_VERSION="${RELAY_VERSION:-backup}"
 mkdir -p "$backup_dir"
 umask 077
 
+# Write to "<file>.partial" and rename only on success, so an interrupted or
+# failed run never leaves something that looks like a good backup.
+partial=""
+cleanup() {
+  [[ -n "$partial" ]] && rm -f -- "$partial"
+  return 0
+}
+trap cleanup EXIT
+
 if [[ "${DATABASE_URL:-}" == postgres* ]]; then
   out="$backup_dir/relay-$stamp.sql.gz"
+  partial="$out.partial"
   # shellcheck disable=SC2016  # variables expand inside the container, on purpose
   "${compose[@]}" exec -T postgres \
-    sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner' | gzip >"$out"
+    sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" --no-owner' | gzip >"$partial"
 else
-  out="$backup_dir/relay-$stamp.sqlite3"
+  out="$backup_dir/relay-$stamp.sqlite3.gz"
+  partial="$out.partial"
   db="${SQLITE_PATH:-/data/db.sqlite3}"
   tmp="/tmp/relay-backup-$stamp.sqlite3"
   # Python's sqlite3 backup API: consistent copy while the app is running.
@@ -50,11 +61,12 @@ with dst:
 dst.close()
 src.close()
 PY
-  "${compose[@]}" exec -T app cat "$tmp" >"$out"
+  "${compose[@]}" exec -T app cat "$tmp" | gzip >"$partial"
   "${compose[@]}" exec -T app rm -f "$tmp"
-  gzip -f "$out"
-  out="$out.gz"
 fi
+
+mv -- "$partial" "$out"
+partial=""
 
 echo "Backup written: $out ($(du -h "$out" | cut -f1))"
 
