@@ -34,6 +34,7 @@
 .settings__avatar { width: 44px; height: 44px; border-radius: 12px; font-size: 14px; }
 .settings__name { font-family: var(--font-display); font-weight: 700; font-size: var(--text-md); }
 .settings__signout { margin-top: auto; }
+.settings__version { margin: 0; font-size: var(--text-xs, 0.75rem); color: color-mix(in srgb, var(--chrome-fg) 65%, transparent); }
 
 .settings__main {
     width: min(100%, 760px);
@@ -62,6 +63,7 @@
     .settings__links { flex-direction: row; order: 3; width: 100%; overflow-x: auto; }
     .settings__links a { white-space: nowrap; }
     .settings__signout { margin: 0 0 0 auto; }
+    .settings__version { display: none; }
     .settings__main { padding: var(--space-4) max(var(--space-4), env(safe-area-inset-right, 0px)) var(--space-6) max(var(--space-4), env(safe-area-inset-left, 0px)); }
     .settings__row { grid-template-columns: 1fr; }
 }

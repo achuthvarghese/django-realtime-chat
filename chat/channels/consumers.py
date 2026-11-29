@@ -19,8 +19,16 @@ from chat.presenters import (
     reactions_for_message,
 )
 from chat.realtime import inbox_group, room_group
+from core import ratelimit
 
 MAX_MESSAGE_LENGTH = 4000
+
+# Frames that write (send, edit, delete, clear): at most WRITE_LIMIT per
+# WRITE_WINDOW seconds per user, across all their sockets. A socket that keeps
+# sending after FLOOD_STRIKES refused frames is closed.
+WRITE_LIMIT = 20
+WRITE_WINDOW = 10
+FLOOD_STRIKES = 20
 
 # One answer for every reason a reply target is refused (unknown, another
 # room, hidden from the sender, deleted, a system event), so the error says
@@ -53,6 +61,15 @@ class CloseCode:
     UNAUTHENTICATED = 4401
     FORBIDDEN = 4403
     NOT_FOUND = 4404
+    RATE_LIMITED = 4429
+
+
+WRITE_FRAMES = {
+    WSChatType.SAVE_MESSAGE.value,
+    WSChatType.EDIT_MESSAGE.value,
+    WSChatType.DELETE_MESSAGE.value,
+    WSChatType.CLEAR_ROOM.value,
+}
 
 
 class ChatConsumer(WebsocketConsumer):
@@ -69,6 +86,7 @@ class ChatConsumer(WebsocketConsumer):
     # The type of the client frame being handled; error frames echo it as
     # "for" so the client can tell which request failed.
     current_frame = None
+    flood_strikes = 0
 
     def connect(self):
         self.user = self.scope.get("user")
@@ -135,12 +153,28 @@ class ChatConsumer(WebsocketConsumer):
             self.send_error("Invalid type")
             return
         self.current_frame = payload["type"]
+        if payload["type"] in WRITE_FRAMES and not self.allow_write():
+            self.current_frame = None
+            return
         try:
             handler(payload)
         finally:
             self.current_frame = None
 
     # Handlers
+
+    def allow_write(self):
+        """Count a write frame against the user's limit. Over it, answer
+        429 and, if the socket keeps flooding, close it."""
+        if ratelimit.hit(f"ws:write:{self.user.pk}", WRITE_LIMIT, WRITE_WINDOW):
+            self.flood_strikes = 0
+            return True
+        self.flood_strikes += 1
+        if self.flood_strikes >= FLOOD_STRIKES:
+            self.reject_open(429, "Slow down", CloseCode.RATE_LIMITED)
+        else:
+            self.send_error("Slow down", code=429)
+        return False
 
     def clean_content(self, payload):
         """Trimmed message text, or None after sending the sender an error."""

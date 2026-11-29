@@ -25,3 +25,19 @@ def hit(key, limit, window, now=None):
     recent.append(now)
     cache.set(key, recent, timeout=int(window) + 1)
     return True
+
+
+def exceeded(key, limit, window, now=None):
+    """True if `key` already has `limit` events in the last `window` seconds.
+    Counts nothing; pair with `record` to count only some events (failed
+    sign-ins)."""
+    now = time.time() if now is None else now
+    return len([t for t in cache.get(key, []) if now - t < window]) >= limit
+
+
+def record(key, window, now=None):
+    """Count one event for `key`."""
+    now = time.time() if now is None else now
+    recent = [t for t in cache.get(key, []) if now - t < window]
+    recent.append(now)
+    cache.set(key, recent, timeout=int(window) + 1)

@@ -27,6 +27,35 @@ def env_list(name, default=""):
     ]
 
 
+def env_int(name, default):
+    try:
+        return int(os.environ.get(name, default))
+    except ValueError:
+        return default
+
+
+def database_from_url(url):
+    """Django DATABASES entry for a postgres:// URL (DATABASE_URL)."""
+    from urllib.parse import parse_qsl, unquote, urlsplit
+
+    parts = urlsplit(url)
+    if parts.scheme not in {"postgres", "postgresql"}:
+        from django.core.exceptions import ImproperlyConfigured
+
+        raise ImproperlyConfigured("DATABASE_URL must start with postgres://")
+    config = {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": unquote(parts.path.lstrip("/")),
+        "USER": unquote(parts.username or ""),
+        "PASSWORD": unquote(parts.password or ""),
+        "HOST": unquote(parts.hostname or ""),
+        "PORT": str(parts.port or ""),
+        "CONN_MAX_AGE": env_int("DJANGO_CONN_MAX_AGE", 60),
+        "OPTIONS": dict(parse_qsl(parts.query)),
+    }
+    return config
+
+
 def load_dotenv(path):
     """Load KEY=VALUE pairs from a .env file without overriding the environment."""
     if not path.is_file():
@@ -83,6 +112,9 @@ MIDDLEWARE = [
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
 
+if not DEBUG and importlib.util.find_spec("whitenoise") is not None:
+    MIDDLEWARE.insert(1, "whitenoise.middleware.WhiteNoiseMiddleware")
+
 # Django Debug Toolbar: development only, and only when it is installed.
 # https://django-debug-toolbar.readthedocs.io/en/latest/installation.html
 ENABLE_DEBUG_TOOLBAR = (
@@ -109,6 +141,7 @@ TEMPLATES = [
                 "django.contrib.auth.context_processors.auth",
                 "django.contrib.messages.context_processors.messages",
                 "core.context_processors.ui",
+                "core.context_processors.release",
             ],
         },
     },
@@ -120,18 +153,32 @@ ASGI_APPLICATION = "realtime_chat.asgi.application"
 
 # Database
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": os.environ.get("SQLITE_PATH", BASE_DIR / "db.sqlite3"),
-        # Wait up to 20 s for a write lock instead of failing at once with
-        # "database is locked" when sockets and requests write together.
-        # IMMEDIATE transactions take the write lock up front, so a
-        # read-then-write (update_or_create) waits instead of failing when
-        # it can't upgrade its read lock.
-        "OPTIONS": {"timeout": 20, "transaction_mode": "IMMEDIATE"},
+# SQLite by default (a file; SQLITE_PATH moves it). DATABASE_URL=postgres://...
+# switches to PostgreSQL.
+
+if os.environ.get("DATABASE_URL"):
+    DATABASES = {"default": database_from_url(os.environ["DATABASE_URL"])}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": os.environ.get("SQLITE_PATH", BASE_DIR / "db.sqlite3"),
+            "OPTIONS": {
+                # Wait up to 5 s for a write lock instead of failing at once
+                # with "database is locked" when sockets and requests write
+                # together.
+                "timeout": 5,
+                # IMMEDIATE transactions take the write lock up front, so a
+                # read-then-write (update_or_create) waits instead of failing
+                # when it can't upgrade its read lock.
+                "transaction_mode": "IMMEDIATE",
+                # WAL: readers don't block the writer and the other way
+                # round; NORMAL sync is safe with WAL (a power cut can lose
+                # the last commits, never corrupt the file).
+                "init_command": "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;",
+            },
+        }
     }
-}
 
 
 # Password validation
@@ -172,11 +219,19 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # https://channels.readthedocs.io/en/stable/topics/channel_layers.html
 
 REDIS_URL = os.environ.get("REDIS_URL")
+# redis-py 8 times a socket read out after 5 s by default, the same as the
+# blocking pop channels_redis waits on, so idle sockets got TimeoutErrors.
+# Keep the socket timeout above that wait.
+REDIS_SOCKET_TIMEOUT = 10
 if REDIS_URL:
     CHANNEL_LAYERS = {
         "default": {
             "BACKEND": "channels_redis.core.RedisChannelLayer",
-            "CONFIG": {"hosts": [REDIS_URL]},
+            "CONFIG": {
+                "hosts": [
+                    {"address": REDIS_URL, "socket_timeout": REDIS_SOCKET_TIMEOUT}
+                ]
+            },
         },
     }
     # Shared cache, so per-user limits (e.g. reactions) hold across processes.
@@ -184,6 +239,7 @@ if REDIS_URL:
         "default": {
             "BACKEND": "django.core.cache.backends.redis.RedisCache",
             "LOCATION": REDIS_URL,
+            "OPTIONS": {"socket_timeout": REDIS_SOCKET_TIMEOUT},
         },
     }
 else:
@@ -200,6 +256,20 @@ LOGOUT_REDIRECT_URL = "account:login"
 
 CSRF_FAILURE_VIEW = "core.views.csrf_failure"
 
+SESSION_COOKIE_AGE = env_int("DJANGO_SESSION_COOKIE_AGE", 14 * 24 * 3600)
+
+# Release label shown in Settings and /healthz; the image sets RELAY_VERSION.
+RELAY_VERSION = os.environ.get("RELAY_VERSION", "dev")
+
+# Behind Cloudflare, the visitor's address is in CF-Connecting-IP. Trust that
+# header only when every request really comes through Cloudflare (the tunnel);
+# anyone can send it otherwise. See core/clientip.py.
+TRUST_CLOUDFLARE = env_bool("RELAY_TRUST_CLOUDFLARE", default=False)
+
+# Admin at /<DJANGO_ADMIN_PATH>/ (default admin/); change it to keep the
+# login page off the well-known address.
+ADMIN_PATH = os.environ.get("DJANGO_ADMIN_PATH", "admin").strip("/") + "/"
+
 
 # Security hardening outside development
 
@@ -208,3 +278,30 @@ if not DEBUG:
     CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
     SECURE_CONTENT_TYPE_NOSNIFF = True
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_REFERRER_POLICY = "same-origin"
+    # HSTS can't be undone in browsers that saw it, so start short and raise
+    # it (31536000 = one year) once HTTPS works everywhere (docs/deploy.md).
+    SECURE_HSTS_SECONDS = env_int("DJANGO_HSTS_SECONDS", 3600)
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool(
+        "DJANGO_HSTS_INCLUDE_SUBDOMAINS", default=True
+    )
+    # Redirect http to https; the health check stays reachable over http.
+    SECURE_SSL_REDIRECT = env_bool("DJANGO_SSL_REDIRECT", default=True)
+    SECURE_REDIRECT_EXEMPT = [r"^healthz$"]
+    # Preload is a separate, permanent commitment; not made here.
+    SILENCED_SYSTEM_CHECKS = ["security.W021"]
+
+    LOGGING = {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": {
+            "plain": {"format": "%(asctime)s %(levelname)s %(name)s %(message)s"}
+        },
+        "handlers": {
+            "console": {"class": "logging.StreamHandler", "formatter": "plain"}
+        },
+        "root": {"handlers": ["console"], "level": "WARNING"},
+        "loggers": {
+            "django.request": {"level": "ERROR"},
+        },
+    }

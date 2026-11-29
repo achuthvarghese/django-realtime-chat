@@ -1,6 +1,52 @@
+import logging
+
 from django.conf import settings
-from django.http import Http404
+from django.db import connection
+from django.http import Http404, JsonResponse
 from django.shortcuts import redirect, render
+
+logger = logging.getLogger(__name__)
+
+
+def healthz(request):
+    """Liveness and dependency check for the container and the tunnel: the
+    release, the database and (when configured) Redis. No login, no secrets;
+    503 when a dependency is down."""
+    db = "ok"
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+    except Exception:
+        logger.exception("healthz: database check failed")
+        db = "error"
+
+    redis_state = "disabled"
+    if settings.REDIS_URL:
+        try:
+            import redis
+
+            client = redis.Redis.from_url(settings.REDIS_URL, socket_timeout=2)
+            try:
+                client.ping()
+            finally:
+                client.close()
+            redis_state = "ok"
+        except Exception:
+            logger.exception("healthz: redis check failed")
+            redis_state = "error"
+
+    healthy = db == "ok" and redis_state != "error"
+    response = JsonResponse(
+        {
+            "status": "ok" if healthy else "error",
+            "version": settings.RELAY_VERSION,
+            "db": db,
+            "redis": redis_state,
+        },
+        status=200 if healthy else 503,
+    )
+    response["Cache-Control"] = "no-store"
+    return response
 
 
 def csrf_failure(request, reason=""):
