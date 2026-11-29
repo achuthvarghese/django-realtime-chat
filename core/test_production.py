@@ -249,8 +249,8 @@ class TestProductionSettings:
 
     def test_environment_overrides(self):
         s = load_settings(
-            DJANGO_HSTS_SECONDS="31536000",
-            DJANGO_SSL_REDIRECT="false",
+            DJANGO_SECURE_HSTS_SECONDS="31536000",
+            DJANGO_SECURE_SSL_REDIRECT="false",
             DJANGO_SESSION_COOKIE_AGE="3600",
             DJANGO_ADMIN_PATH="/office-7/",
             DJANGO_CSRF_TRUSTED_ORIGINS="https://chat.test",

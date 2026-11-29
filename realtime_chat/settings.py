@@ -277,16 +277,24 @@ if not DEBUG:
     SESSION_COOKIE_SECURE = env_bool("DJANGO_SECURE_COOKIES", default=True)
     CSRF_COOKIE_SECURE = SESSION_COOKIE_SECURE
     SECURE_CONTENT_TYPE_NOSNIFF = True
+    # Hashed, compressed static file names (needs `collectstatic`, run at
+    # image build); long-lived caching is then safe.
+    STORAGES = {
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {
+            "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        },
+    }
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
     SECURE_REFERRER_POLICY = "same-origin"
     # HSTS can't be undone in browsers that saw it, so start short and raise
     # it (31536000 = one year) once HTTPS works everywhere (docs/deploy.md).
-    SECURE_HSTS_SECONDS = env_int("DJANGO_HSTS_SECONDS", 3600)
+    SECURE_HSTS_SECONDS = env_int("DJANGO_SECURE_HSTS_SECONDS", 3600)
     SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool(
-        "DJANGO_HSTS_INCLUDE_SUBDOMAINS", default=True
+        "DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS", default=True
     )
     # Redirect http to https; the health check stays reachable over http.
-    SECURE_SSL_REDIRECT = env_bool("DJANGO_SSL_REDIRECT", default=True)
+    SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT", default=True)
     SECURE_REDIRECT_EXEMPT = [r"^healthz$"]
     # Preload is a separate, permanent commitment; not made here.
     SILENCED_SYSTEM_CHECKS = ["security.W021"]
