@@ -155,6 +155,7 @@
     const addedAt = new Map(); // room id -> seq of its latest room_added
     const fetchedAt = new Map(); // room id -> seq when the fetch that added its row started
     const touchedAt = new Map(); // room id -> seq of its latest live preview update
+    const mutedAt = new Map(); // room id -> seq of its latest rooms_muted frame
     const touch = (roomId) => {
         seq += 1;
         touchedAt.set(roomId, seq);
@@ -260,7 +261,9 @@
     }
 
     // Only the keys present are applied: room_changed frames are partial.
-    function applyIdentity(link, room) {
+    // `startedAt` is the sequence number when a fetch began (null for a live
+    // frame): a fetch older than the latest rooms_muted keeps its mute state.
+    function applyIdentity(link, room, startedAt = null) {
         if (typeof room.type === "string") link.dataset.roomType = room.type;
         if (typeof room.title === "string") {
             link.dataset.title = room.title.toLowerCase();
@@ -270,7 +273,8 @@
         if (typeof room.initials === "string") {
             link.querySelector(".room-link__avatar").textContent = room.initials;
         }
-        if (typeof room.muted === "boolean" && room.muted !== isMuted(link)) setMuted(link, room.muted, { retitle: false });
+        const muteIsNewer = startedAt === null || (mutedAt.get(room.id) ?? -1) <= startedAt;
+        if (typeof room.muted === "boolean" && muteIsNewer && room.muted !== isMuted(link)) setMuted(link, room.muted, { retitle: false });
         if (room.id === openRoom && Array.isArray(room.member_usernames)) {
             roomMembers = room.member_usernames;
             // chat.js keeps the mention autocomplete's members in step.
@@ -331,7 +335,7 @@
         } else if (moveToTop) {
             list.prepend(link.parentElement);
         }
-        applyIdentity(link, room);
+        applyIdentity(link, room, startedAt);
         applyActivity(link, room, startedAt);
         if (Array.isArray(room.member_usernames)) link.dataset.members = [...room.member_usernames].sort().join(" ");
         if (rerender) render();
@@ -578,6 +582,8 @@
                 const muted = data.muted === true;
                 const rooms = Array.isArray(data.rooms) ? data.rooms.filter((id) => typeof id === "string") : [];
                 for (const roomId of rooms) {
+                    seq += 1;
+                    mutedAt.set(roomId, seq);
                     const link = findLink(roomId);
                     if (link && isMuted(link) !== muted) setMuted(link, muted, { retitle: false });
                 }
