@@ -204,9 +204,15 @@ def notifications(request):
         return _notifications_page(request)
     form = NotificationsForm(request.POST)
     form.is_valid()  # booleans: always valid; missing means off
-    pref = save_preference(
-        request.user, {f: form.cleaned_data[f] for f in Preference.NOTIFY_FIELDS}
-    )
+    # Scripts save one checkbox at a time (`field`), so a tab with stale
+    # boxes can't overwrite the others; the no-JS form saves all five.
+    field = request.POST.get("field")
+    if field is not None and field not in Preference.NOTIFY_FIELDS:
+        if _wants_json(request):
+            return JsonResponse({"ok": False, "error": "Unknown setting"}, status=400)
+        return redirect("account:notifications")
+    fields = [field] if field else Preference.NOTIFY_FIELDS
+    pref = save_preference(request.user, {f: form.cleaned_data[f] for f in fields})
     if _wants_json(request):
         return JsonResponse(
             {"ok": True, **{f: getattr(pref, f) for f in Preference.NOTIFY_FIELDS}}
@@ -220,9 +226,12 @@ def notifications(request):
 def unmute(request):
     """Unmute the selected chats (`rooms`, repeated ids). Ids that aren't
     the user's own muted chats are ignored."""
-    unmuted = chat_services.unmute_rooms(request.user, request.POST.getlist("rooms"))
+    selected = request.POST.getlist("rooms")
+    unmuted = chat_services.unmute_rooms(request.user, selected)
     if _wants_json(request):
         return JsonResponse({"ok": True, "unmuted": unmuted})
+    if not selected:
+        messages.info(request, "Select the chats to unmute first.")
     if unmuted:
         count = len(unmuted)
         messages.success(request, f"Unmuted {count} chat{'s' if count != 1 else ''}.")

@@ -10,7 +10,6 @@ from django.urls import reverse
 from chat.models import Membership, Room
 from chat.tests import (  # noqa: F401 (fixtures)
     arjun,
-    count_queries,
     group,
     inbox_sends,
     lee,
@@ -371,6 +370,45 @@ class TestNotificationSettings:
             "notify_show_text": False,
         }
 
+    def test_field_saves_only_that_setting(self, client, maya):
+        """A stale tab posting its whole form for one change mustn't
+        overwrite a setting changed elsewhere meanwhile."""
+        from account.models import Preference
+
+        Preference.objects.create(user=maya)
+        client.force_login(maya)
+        # Another tab turned reactions off.
+        client.post(self.url, {"field": "notify_reactions"}, **JSON)
+        # This tab still shows reactions on, and turns replies off.
+        stale = {
+            "field": "notify_replies",
+            "notify_direct": "on",
+            "notify_mentions": "on",
+            "notify_reactions": "on",
+            "notify_show_text": "on",
+        }
+        response = client.post(self.url, stale, **JSON)
+        assert response.json()["notify_replies"] is False
+        pref = Preference.objects.get(user=maya)
+        assert (pref.notify_replies, pref.notify_reactions) == (False, False)
+        assert pref.notify_direct and pref.notify_mentions and pref.notify_show_text
+
+    def test_field_on(self, client, maya):
+        from account.models import Preference
+
+        Preference.objects.create(user=maya, notify_direct=False)
+        client.force_login(maya)
+        client.post(self.url, {"field": "notify_direct", "notify_direct": "on"}, **JSON)
+        assert Preference.objects.get(user=maya).notify_direct is True
+
+    def test_unknown_field(self, client, maya):
+        from account.models import Preference
+
+        client.force_login(maya)
+        response = client.post(self.url, {"field": "palette"}, **JSON)
+        assert response.status_code == 400
+        assert not Preference.objects.filter(user=maya).exists()
+
     def test_save_keeps_appearance(self, client, maya):
         from account.models import Preference
 
@@ -470,6 +508,17 @@ class TestUnmuteSelected:
         response = client.post(self.url, {"rooms": [str(room.id)]})
         assert response.status_code == 302
         assert response.url == "/account/settings/notifications/"
+
+    def test_no_js_nothing_selected(self, client, maya, room):
+        from django.contrib.messages import get_messages
+
+        mute(room, maya)
+        client.force_login(maya)
+        response = client.post(self.url, {})
+        assert response.url == "/account/settings/notifications/"
+        notices = [m.message for m in get_messages(response.wsgi_request)]
+        assert notices == ["Select the chats to unmute first."]
+        assert muted_at(room, maya) is not None
 
     def test_refresh_goes_to_own_inbox_per_changed_room(
         self,

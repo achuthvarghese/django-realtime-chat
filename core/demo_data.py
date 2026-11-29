@@ -198,9 +198,9 @@ READ = {
 CLEARED = [("priya", "books", 5000)]
 
 # Muted chats: (username, room, minutes before now when muted). A muted chat
-# keeps counting unread but hides the count and stays out of the tab title;
-# "@" still shows. Maya's Ops keeps its "@" (Sofia's mention) and her title
-# drops from "(12)" to "(6)".
+# keeps counting unread but hides the count; only its "@" counts towards the
+# tab title. Maya's Ops keeps its "@" (Sofia's mention), so her title goes
+# from "(12)" to "(7)": 6 unread in unmuted chats plus 1 "@" in Ops.
 MUTED = [("maya", "ops", 600), ("arjun", "arjun-lee", 1440)]
 
 # Notification settings other than the defaults (every event on, with text).
