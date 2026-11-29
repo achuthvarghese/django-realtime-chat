@@ -131,6 +131,58 @@
         }
     });
 
+    // Mute toggle: in place with JSON. The room row follows through the
+    // room_refresh frame the server sends to all your tabs.
+    function showMuted(form, muted) {
+        const field = form.querySelector('input[name="muted"]');
+        if (field) field.value = muted ? "0" : "1"; // the next press does the opposite
+        const button = form.querySelector('button[type="submit"]');
+        if (button) {
+            button.setAttribute("aria-pressed", String(muted));
+            const label = button.querySelector("[data-mute-label]") || button;
+            label.textContent = muted ? "Unmute notifications" : "Mute notifications";
+        }
+        const hint = form.querySelector("[data-mute-hint]");
+        if (hint) hint.hidden = !muted;
+    }
+
+    panel.addEventListener("submit", async (event) => {
+        const form = event.target.closest("form[data-mute-form]");
+        if (!form) return;
+        event.preventDefault();
+        const button = form.querySelector('button[type="submit"]');
+        if (button?.disabled) return;
+        if (button) button.disabled = true;
+        try {
+            const response = await fetch(form.action, {
+                method: "POST",
+                credentials: "same-origin",
+                headers: { Accept: "application/json", "X-CSRFToken": csrf() },
+                body: new FormData(form),
+            });
+            let result;
+            try {
+                result = await response.json();
+            } catch (error) {
+                throw new Error(`HTTP ${response.status}, not JSON`);
+            }
+            if (!result.ok) {
+                notify(result.error || "Couldn't change notifications for this chat. Try again.");
+                return;
+            }
+            panel.querySelector(".details__error")?.remove();
+            showMuted(form, !!result.muted);
+        } catch (error) {
+            console.warn("Relay: muting the chat failed (%s).", String(error));
+            notify("Couldn't change notifications for this chat. Check your connection and try again.");
+        } finally {
+            if (button) {
+                button.disabled = false;
+                button.focus();
+            }
+        }
+    });
+
     function notify(text) {
         let note = panel.querySelector(".details__error");
         if (!note) {

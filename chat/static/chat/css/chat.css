@@ -989,3 +989,37 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
     .mention-option[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
     .room-link__mentions { border-color: CanvasText; }
 }
+
+/* Muted chats: a dimmed row and a bell-off icon before the badges. The
+   unread count is hidden (inbox.js); the "@" badge stays. Order unchanged. */
+.room-link__muted-state { display: inline-flex; align-items: center; color: color-mix(in srgb, var(--chrome-fg) 80%, transparent); }
+.room-link__muted-state[hidden] { display: none; }
+.room-link__muted { display: block; width: 12px; height: 12px; }
+.room-link--muted .room-link__title { color: color-mix(in srgb, var(--chrome-fg) 88%, transparent); font-weight: 500; }
+.room-link--muted .room-link__preview { opacity: 0.65; }
+.room-link--muted .room-link__avatar { opacity: 0.55; }
+.room-link--muted[aria-current="page"] .room-link__avatar { opacity: 0.8; }
+.room-link--muted:hover .room-link__title,
+.room-link--muted[aria-current="page"] .room-link__title { color: var(--chrome-strong); }
+/* Tablet rail: the icon sits where the badges go, and gives way to an "@". */
+@media (min-width: 600px) and (max-width: 1023px) {
+    .room-link__badges:has(.room-link__mentions:not([hidden])) .room-link__muted-state {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
+        white-space: nowrap;
+    }
+    .room-link__muted-state {
+        padding: 2px;
+        border-radius: 50%;
+        background: var(--chrome);
+    }
+}
+@media (forced-colors: active) {
+    .room-link--muted .room-link__avatar { opacity: 1; }
+}
+
+/* Details: Mute toggle sits with Clear history in "This chat". */
+.details__mute { display: contents; }

@@ -65,3 +65,45 @@
     .settings__main { padding: var(--space-4) max(var(--space-4), env(safe-area-inset-right, 0px)) var(--space-6) max(var(--space-4), env(safe-area-inset-left, 0px)); }
     .settings__row { grid-template-columns: 1fr; }
 }
+
+/* Notifications: this device, event checkboxes and muted chats */
+.settings__device {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--bg);
+}
+.settings__device-text { font-weight: 600; margin-right: auto; }
+.settings__device[data-device-state="on"] .settings__device-text { color: var(--success); }
+.settings__device[data-device-state="denied"] .settings__device-text,
+.settings__device[data-device-state="insecure"] .settings__device-text,
+.settings__device[data-device-state="unsupported"] .settings__device-text,
+.settings__device[data-device-state="nojs"] .settings__device-text { color: var(--muted); }
+.settings__device-note { flex-basis: 100%; }
+
+.settings__checks { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.settings__check-group { display: flex; flex-direction: column; gap: 2px; padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.settings__check-group .field__hint { padding-left: calc(18px + var(--space-2)); }
+.check { display: flex; align-items: center; gap: var(--space-2); min-height: 28px; cursor: pointer; }
+.check input[type="checkbox"] { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--accent); }
+.settings__status:empty { display: none; }
+.settings__status.is-error { color: var(--danger); }
+
+.settings__muted { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.settings__muted li + li { border-top: 1px solid var(--line); }
+.settings__muted-row { padding: var(--space-2) 0; }
+.settings__muted-avatar { width: 28px; height: 28px; font-size: 10px; flex: none; }
+.settings__muted-avatar--group { border-radius: 50%; }
+.settings__muted-text { display: flex; flex-direction: column; min-width: 0; }
+.settings__muted-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings__muted-when { font-size: var(--text-xs); color: var(--muted); }
+[data-unmute-form] [hidden] { display: none; }
+
+@media (pointer: coarse) {
+    .check { min-height: 44px; }
+    .settings__device .btn { min-height: 44px; }
+}
