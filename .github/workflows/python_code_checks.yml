@@ -1,4 +1,6 @@
-# Lint (black, isort) and test (pytest) on every push and pull request.
+# Lint (black, isort), test (pytest on SQLite, and on Postgres), audit
+# dependencies and run one browser smoke test on every push and pull request.
+# Also called by release.yml before an image is built.
 
 name: Checks
 
@@ -8,6 +10,7 @@ on:
   push:
     branches: ["master", "dev"]
   workflow_dispatch:
+  workflow_call:
 
 jobs:
   # Job id kept as "check_format_and_imports": branch protection on master
@@ -20,7 +23,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install linters
-        run: pip install "black>=24,<26" "isort>=5.13,<7"
+        run: pip install "black>=26,<27" "isort>=5.13,<9"
       - name: Check formatting with black
         run: black --check --diff .
       - name: Check import order with isort
@@ -32,6 +35,16 @@ jobs:
     strategy:
       matrix:
         python-version: ["3.12", "3.13"]
+    # Redis is for the channel-layer regression test (settings with REDIS_URL).
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 3s --health-retries 10
+    env:
+      RELAY_TEST_REDIS_URL: redis://localhost:6379/0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -47,3 +60,104 @@ jobs:
         run: python manage.py check --settings=realtime_chat.settings_test
       - name: Run tests
         run: pytest
+
+  # The same suite against Postgres (DATABASE_URL switches the database).
+  test_postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: relay
+          POSTGRES_USER: relay
+          POSTGRES_PASSWORD: relay-ci-only
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U relay -d relay" --health-interval 5s
+          --health-timeout 3s --health-retries 10
+    env:
+      DATABASE_URL: postgres://relay:relay-ci-only@localhost:5432/relay
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+      - name: Check for missing migrations
+        run: python manage.py makemigrations --check --dry-run --settings=realtime_chat.settings_test
+      - name: Run tests on Postgres
+        run: pytest
+
+  # Known vulnerabilities in dependencies. Runtime requirements must be clean;
+  # dev-only tools are reported but don't fail the build.
+  pip_audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install pip-audit
+        run: pip install "pip-audit>=2.7,<3"
+      - name: Audit runtime requirements
+        run: pip-audit -r requirements.txt
+      - name: Audit development requirements (report only)
+        continue-on-error: true
+        run: pip-audit -r requirements-dev.txt
+
+  # One browser smoke test: sign in, send a message, a second user receives it.
+  # Runs against the dev server with demo data and a real Redis channel layer.
+  e2e_smoke:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s
+          --health-timeout 3s --health-retries 10
+    env:
+      DJANGO_DEBUG: "true"
+      DJANGO_DEBUG_TOOLBAR: "false"
+      DJANGO_SECRET_KEY: ci-only-not-a-secret
+      REDIS_URL: redis://localhost:6379/0
+      SQLITE_PATH: ${{ github.workspace }}/ci-smoke.sqlite3
+      BASE_URL: http://127.0.0.1:8000
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt -r e2e/requirements.txt
+      - name: Install Chromium
+        run: playwright install --with-deps chromium
+      - name: Migrate and seed demo data
+        run: |
+          python manage.py migrate --noinput
+          python manage.py seed_demo
+      - name: Start the server
+        run: |
+          python manage.py runserver 127.0.0.1:8000 --noreload > server.log 2>&1 &
+          for _ in $(seq 1 30); do
+            curl -fsS -o /dev/null http://127.0.0.1:8000/account/login/ && exit 0
+            sleep 1
+          done
+          cat server.log
+          exit 1
+      - name: Run the smoke test
+        run: python e2e/smoke.py
+      - name: Upload failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-smoke-failure
+          path: |
+            e2e-failure-*.png
+            server.log
+          if-no-files-found: ignore
