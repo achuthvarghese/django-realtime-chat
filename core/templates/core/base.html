@@ -41,6 +41,7 @@
     <a class="skip-link" href="#main">Skip to content</a>
     {% block body %}{% endblock %}
 
+    {% if user.is_authenticated %}<script src="{% static 'core/js/tabs.js' %}" defer></script>{% endif %}
     <script src="{% static 'core/js/theme.js' %}" defer></script>
     {% block scripts %}{% endblock %}
 </body>

@@ -3,21 +3,21 @@
 // settings, mutes and the rate limit. This module only decides whether this
 // tab shows it: supported, allowed, switched on for this device
 // (localStorage relay.notify.device, set in Settings → Notifications), the
-// tab hidden and no other Relay tab visible in the last 2 seconds.
+// tab hidden, no other Relay tab visible in the last 2 seconds, and this
+// tab elected among the hidden ones (core/js/tabs.js), so one alerts.
 
 (() => {
     "use strict";
 
     const DEVICE_KEY = "relay.notify.device";
-    const VISIBLE_WINDOW = 2000;
+    const tabs = window.relayTabs;
+    if (!tabs) return;
 
     const readJSON = (id) => {
         const element = document.getElementById(id);
         return element ? JSON.parse(element.textContent) : null;
     };
     let openRoom = readJSON("room-id");
-
-    const supported = () => "Notification" in window && window.isSecureContext;
 
     function deviceOn() {
         try {
@@ -27,80 +27,63 @@
         }
     }
 
-    // Other tabs: each visible Relay tab says so every second, and a tab
-    // that opens a room asks the others to close that room's notifications.
-    let channel = null;
-    let otherVisibleAt = 0;
-    try {
-        if ("BroadcastChannel" in window) channel = new BroadcastChannel("relay-visibility");
-    } catch (error) {
-        console.warn("Relay: tabs can't coordinate notifications (%s).", String(error));
-    }
-    const post = (data) => {
-        try {
-            channel?.postMessage(data);
-        } catch (error) {
-            console.warn("Relay: couldn't message other tabs (%s).", String(error));
-        }
-    };
-    if (channel) {
-        channel.addEventListener("message", (event) => {
-            const data = event.data || {};
-            if (data.type === "visible") otherVisibleAt = Date.now();
-            else if (data.type === "read" && typeof data.room === "string") closeRoom(data.room, { broadcast: false });
-        });
-    }
-
-    let beatTimer = null;
-    function beat() {
-        post({ type: "visible", at: Date.now() });
-    }
-    function onVisibility() {
-        clearInterval(beatTimer);
-        beatTimer = null;
-        if (document.visibilityState !== "visible") return;
-        beat();
-        beatTimer = setInterval(beat, 1000);
-        if (openRoom) closeRoom(openRoom);
-    }
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("pagehide", () => clearInterval(beatTimer));
-
     // Shown notifications, by tag (a newer one with the same tag replaces it).
-    const shown = new Map();
+    const shown = new Map(); // tag -> { notification, room, message }
 
     function closeTag(tag) {
-        const notification = shown.get(tag);
-        if (!notification) return;
+        const entry = shown.get(tag);
+        if (!entry) return;
         shown.delete(tag);
         try {
-            notification.close();
+            entry.notification.close();
         } catch (error) {
             console.warn("Relay: couldn't close a notification (%s).", String(error));
         }
     }
 
     // A room's notifications: its messages and reactions to messages in it.
+    // Other tabs are asked to close theirs too.
     function closeRoom(roomId, { broadcast = true } = {}) {
-        for (const [tag, notification] of [...shown]) {
-            if (notification.relayRoom === roomId) closeTag(tag);
+        for (const [tag, entry] of [...shown]) {
+            if (entry.room === roomId) closeTag(tag);
         }
-        if (broadcast) post({ type: "read", room: roomId });
+        if (broadcast) tabs.post({ type: "read", room: roomId });
     }
 
-    function shouldShow() {
-        return (
-            supported() &&
-            Notification.permission === "granted" &&
-            deviceOn() &&
-            document.visibilityState === "hidden" &&
-            Date.now() - otherVisibleAt > VISIBLE_WINDOW
-        );
+    // A deleted message: its reaction notification, and its room's message
+    // notification if that one is about this message.
+    function closeMessage(messageId, { broadcast = true } = {}) {
+        const id = String(messageId);
+        closeTag(`reaction:${id}`);
+        for (const [tag, entry] of [...shown]) {
+            if (tag.startsWith("room:") && entry.message === id) closeTag(tag);
+        }
+        if (broadcast) tabs.post({ type: "deleted", message: id });
     }
 
-    function show(frame) {
+    tabs.onMessage((data) => {
+        if (data.type === "read" && typeof data.room === "string") closeRoom(data.room, { broadcast: false });
+        else if (data.type === "deleted" && data.message !== undefined) closeMessage(data.message, { broadcast: false });
+    });
+
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible" && openRoom) closeRoom(openRoom);
+    });
+
+    const allowed = () =>
+        window.isSecureContext &&
+        tabs.notificationsSupported() &&
+        Notification.permission === "granted" &&
+        deviceOn() &&
+        document.visibilityState === "hidden" &&
+        !tabs.otherTabVisible();
+
+    async function show(frame) {
         if (!frame || typeof frame.room !== "string" || typeof frame.tag !== "string") return;
-        if (!shouldShow()) return;
+        if (!allowed()) return;
+        const message = String(frame.message ?? "");
+        if (!(await tabs.elect(`${frame.tag}:${message}`))) return;
+        if (!allowed()) return; // the tab may have become visible meanwhile
         const roomId = frame.room;
         let notification;
         try {
@@ -110,13 +93,16 @@
                 renotify: true,
             });
         } catch (error) {
+            // Mobile Chrome: "Illegal constructor". Settings then says
+            // "Not supported in this browser".
+            if (error instanceof TypeError) tabs.markUnsupported();
             console.warn("Relay: couldn't show a notification (%s).", String(error));
             return;
         }
-        notification.relayRoom = roomId;
-        shown.set(frame.tag, notification);
+        const entry = { notification, room: roomId, message };
+        shown.set(frame.tag, entry);
         notification.addEventListener("close", () => {
-            if (shown.get(frame.tag) === notification) shown.delete(frame.tag);
+            if (shown.get(frame.tag) === entry) shown.delete(frame.tag);
         });
         notification.addEventListener("click", (event) => {
             event.preventDefault();
@@ -127,16 +113,18 @@
         });
     }
 
-    document.addEventListener("relay:notify", (event) => show(event.detail));
-    // chat.js: a message in the open room was deleted; drop its reaction one.
+    document.addEventListener("relay:notify", (event) => {
+        show(event.detail).catch((error) => console.warn("Relay: notification failed (%s).", String(error)));
+    });
+    // chat.js: a message in the open room was deleted.
     document.addEventListener("relay:message-deleted", (event) => {
         const id = event.detail && event.detail.message;
-        if (id !== undefined && id !== null) closeTag(`reaction:${id}`);
+        if (id !== undefined && id !== null) closeMessage(id);
     });
     // chat.js: the open room went away; clicking its notifications opens it again.
     document.addEventListener("relay:room-removed", (event) => {
         if (event.detail && event.detail.room === openRoom) openRoom = null;
     });
 
-    onVisibility();
+    if (openRoom && document.visibilityState === "visible") closeRoom(openRoom);
 })();
