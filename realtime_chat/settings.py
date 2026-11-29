@@ -50,7 +50,7 @@ def database_from_url(url):
         "PASSWORD": unquote(parts.password or ""),
         "HOST": unquote(parts.hostname or ""),
         "PORT": str(parts.port or ""),
-        "CONN_MAX_AGE": env_int("DJANGO_CONN_MAX_AGE", 60),
+        "CONN_MAX_AGE": env_int("DJANGO_CONN_MAX_AGE", 0),
         "OPTIONS": dict(parse_qsl(parts.query)),
     }
     return config
@@ -265,6 +265,10 @@ RELAY_VERSION = os.environ.get("RELAY_VERSION", "dev")
 # header only when every request really comes through Cloudflare (the tunnel);
 # anyone can send it otherwise. See core/clientip.py.
 TRUST_CLOUDFLARE = env_bool("RELAY_TRUST_CLOUDFLARE", default=False)
+# ...and only from these peers (addresses or CIDR ranges): the tunnel daemon
+# on this host or the Docker network gateway. Any other peer's header is
+# ignored.
+TRUSTED_PROXIES = env_list("RELAY_TRUSTED_PROXIES", "127.0.0.1,::1,172.16.0.0/12")
 
 # Admin at /<DJANGO_ADMIN_PATH>/ (default admin/); change it to keep the
 # login page off the well-known address.
@@ -297,6 +301,19 @@ if not DEBUG:
     SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT", default=True)
     SECURE_REDIRECT_EXEMPT = [r"^healthz$"]
     # Preload is a separate, permanent commitment; not made here.
+    # Content Security Policy (core/middleware.py). Google Fonts are the only
+    # outside host; there are no inline scripts or styles. Override the whole
+    # policy with DJANGO_CSP.
+    CONTENT_SECURITY_POLICY = os.environ.get(
+        "DJANGO_CSP",
+        "default-src 'self'; "
+        "connect-src 'self' ws: wss:; "
+        "img-src 'self' data:; "
+        "style-src 'self' https://fonts.googleapis.com; "
+        "font-src 'self' https://fonts.gstatic.com; "
+        "frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+    )
+    MIDDLEWARE.append("core.middleware.ContentSecurityPolicyMiddleware")
     SILENCED_SYSTEM_CHECKS = ["security.W021"]
 
     LOGGING = {

@@ -1,0 +1,36 @@
+"""Sign-in throttling, shared by the site and the admin login.
+
+Failures count per account (5 in 15 minutes) and per client address (20 in
+15 minutes), so one person's typos can't lock others out of the same address.
+Successful sign-ins count nothing. See core/ratelimit.py.
+"""
+
+from account.usernames import tidy
+from core import ratelimit
+from core.clientip import client_ip
+
+ACCOUNT_LIMIT = 5
+IP_LIMIT = 20
+WINDOW = 15 * 60
+
+
+def _keys(request, username):
+    # Same normalisation as sign-in itself, so "Maya" and "maya " share one
+    # counter.
+    name = tidy(username or "").lower()
+    keys = [(f"login:user:{name}", ACCOUNT_LIMIT)]
+    if request is not None:
+        keys.append((f"login:ip:{client_ip(request)}", IP_LIMIT))
+    return keys
+
+
+def is_blocked(request, username):
+    return any(
+        ratelimit.exceeded(key, limit, WINDOW)
+        for key, limit in _keys(request, username)
+    )
+
+
+def record_failure(request, username):
+    for key, _limit in _keys(request, username):
+        ratelimit.record(key, WINDOW)

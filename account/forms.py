@@ -6,17 +6,13 @@ from django.contrib.auth.password_validation import (
     validate_password,
 )
 
+from account import throttle
 from account.usernames import HELP_TEXT as USERNAME_HELP
 from account.usernames import MAX_LENGTH as USERNAME_MAX
 from account.usernames import tidy, validate_username
-from core import ratelimit, theme
-from core.clientip import client_ip
+from core import theme
 
 User = get_user_model()
-
-# Failed sign-ins allowed per username and per client address.
-LOGIN_LIMIT = 5
-LOGIN_WINDOW = 15 * 60
 
 
 def text_input(autocomplete, **attrs):
@@ -70,12 +66,6 @@ class UserLoginForm(BaseForm):
         widget=password_input("current-password"),
     )
 
-    def throttle_keys(self, username):
-        keys = [f"login:user:{username}"]
-        if self.request is not None:
-            keys.append(f"login:ip:{client_ip(self.request)}")
-        return keys
-
     def __init__(self, *args, request=None, **kwargs):
         self.request = request
         self.user = None
@@ -86,8 +76,7 @@ class UserLoginForm(BaseForm):
         password = self.cleaned_data.get("password")
 
         if username and password:
-            keys = self.throttle_keys(username)
-            if any(ratelimit.exceeded(k, LOGIN_LIMIT, LOGIN_WINDOW) for k in keys):
+            if throttle.is_blocked(self.request, username):
                 # Too many recent failures for this name or address: refuse
                 # without checking the password, with the usual message.
                 self.user = None
@@ -96,8 +85,7 @@ class UserLoginForm(BaseForm):
                     self.request, username=username, password=password
                 )
                 if self.user is None:
-                    for key in keys:
-                        ratelimit.record(key, LOGIN_WINDOW)
+                    throttle.record_failure(self.request, username)
             if self.user is None:
                 # Same message whether the username or the password is wrong,
                 # or the sign-in is throttled.

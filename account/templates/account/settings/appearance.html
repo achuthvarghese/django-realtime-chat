@@ -1,4 +1,5 @@
 {% extends "account/settings/base.html" %}
+{% load static %}
 {% block heading %}Appearance{% endblock %}
 {% block section %}
 <section class="card settings__section">
@@ -13,12 +14,5 @@
 {% endblock %}
 {% block scripts %}
 {{ block.super }}
-<script>
-    document.addEventListener("relay:theme", function () {
-        document.getElementById("appearance-status").textContent = "Saved.";
-    });
-    document.addEventListener("relay:theme-save-failed", function () {
-        document.getElementById("appearance-status").textContent = "Couldn't save to your account. It still applies on this device.";
-    });
-</script>
+<script src="{% static 'account/js/appearance.js' %}" defer></script>
 {% endblock %}

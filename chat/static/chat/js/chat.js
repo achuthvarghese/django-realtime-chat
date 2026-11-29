@@ -1309,7 +1309,8 @@
             }
             setStatus("offline");
             attempts += 1;
-            const delay = Math.min(15000, 1000 * 2 ** Math.min(attempts - 1, 4));
+            // 4429: the server closed this socket for flooding; wait longer.
+            const delay = event.code === 4429 ? 10000 : Math.min(15000, 1000 * 2 ** Math.min(attempts - 1, 4));
             reconnectTimer = setTimeout(connect, delay);
         });
     }

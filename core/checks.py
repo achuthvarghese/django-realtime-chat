@@ -1,7 +1,7 @@
 """System checks for deployment settings (run by `manage.py check`)."""
 
 from django.conf import settings
-from django.core.checks import Error, Warning, register
+from django.core.checks import Error, Tags, Warning, register
 
 
 @register()
@@ -35,3 +35,20 @@ def deployment_settings(app_configs, **kwargs):
             )
         )
     return problems
+
+
+@register(Tags.security, deploy=True)
+def client_address_source(app_configs, **kwargs):
+    if settings.DEBUG or settings.TRUST_CLOUDFLARE:
+        return []
+    return [
+        Warning(
+            "RELAY_TRUST_CLOUDFLARE is off, so the client address is the "
+            "connecting peer. Behind a proxy or tunnel every user shares one "
+            "address and the per-address rate limits (sign-in, sign-up) "
+            "apply to everyone together.",
+            hint="Set RELAY_TRUST_CLOUDFLARE=true when the app is reachable "
+            "only through the Cloudflare Tunnel.",
+            id="relay.W002",
+        )
+    ]

@@ -6,6 +6,7 @@ from pathlib import Path
 from unittest import mock
 
 import pytest
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.checks import run_checks
 from django.test import RequestFactory, override_settings
@@ -51,12 +52,24 @@ class TestHealthz:
     def test_reports_the_version(self, client):
         assert client.get("/healthz").json()["version"] == "1.2.3"
 
-    def test_database_down_is_503(self, client):
+    def test_database_down_is_503_with_one_warning_line(self, client, caplog):
         with mock.patch("core.views.connection.cursor", side_effect=Exception("x")):
             response = client.get("/healthz")
         assert response.status_code == 503
         assert response.json()["db"] == "error"
-        assert "x" not in response.content.decode().replace('"error"', "")
+        records = [r for r in caplog.records if r.name == "core.views"]
+        assert len(records) == 1
+        assert records[0].levelname == "WARNING"
+        assert records[0].exc_info is None
+
+    def test_result_is_reused_for_a_few_seconds(self, client):
+        from core import views
+
+        assert client.get("/healthz").status_code == 200
+        with mock.patch("core.views.connection.cursor", side_effect=Exception("x")):
+            assert client.get("/healthz").status_code == 200  # cached
+            views._health["at"] -= views.HEALTH_CACHE_SECONDS + 1
+            assert client.get("/healthz").status_code == 503
 
     @override_settings(REDIS_URL="redis://127.0.0.1:1/0")
     def test_redis_down_is_503(self, client):
@@ -84,19 +97,36 @@ class TestClientIp:
         assert client_ip(request) == "10.0.0.2"
 
     @override_settings(TRUST_CLOUDFLARE=True)
-    def test_uses_cloudflare_header_when_trusted(self):
-        request = self.request(REMOTE_ADDR="10.0.0.2", HTTP_CF_CONNECTING_IP="1.2.3.4")
-        assert client_ip(request) == "1.2.3.4"
+    def test_uses_cloudflare_header_from_a_trusted_peer(self):
+        for peer in ("127.0.0.1", "172.18.0.1", "::1"):
+            request = self.request(REMOTE_ADDR=peer, HTTP_CF_CONNECTING_IP="1.2.3.4")
+            assert client_ip(request) == "1.2.3.4"
+
+    @override_settings(TRUST_CLOUDFLARE=True)
+    def test_header_from_another_peer_is_ignored(self):
+        request = self.request(
+            REMOTE_ADDR="203.0.113.9", HTTP_CF_CONNECTING_IP="1.2.3.4"
+        )
+        assert client_ip(request) == "203.0.113.9"
+
+    @override_settings(TRUST_CLOUDFLARE=True, TRUSTED_PROXIES=["192.168.1.0/24"])
+    def test_trusted_proxies_are_configurable(self):
+        inside = self.request(
+            REMOTE_ADDR="192.168.1.5", HTTP_CF_CONNECTING_IP="1.2.3.4"
+        )
+        outside = self.request(REMOTE_ADDR="127.0.0.1", HTTP_CF_CONNECTING_IP="1.2.3.4")
+        assert client_ip(inside) == "1.2.3.4"
+        assert client_ip(outside) == "127.0.0.1"
 
     @override_settings(TRUST_CLOUDFLARE=True)
     def test_malformed_header_falls_back(self):
-        request = self.request(REMOTE_ADDR="10.0.0.2", HTTP_CF_CONNECTING_IP="nope")
-        assert client_ip(request) == "10.0.0.2"
+        request = self.request(REMOTE_ADDR="127.0.0.1", HTTP_CF_CONNECTING_IP="nope")
+        assert client_ip(request) == "127.0.0.1"
 
     @override_settings(TRUST_CLOUDFLARE=True)
     def test_never_trusts_x_forwarded_for(self):
-        request = self.request(REMOTE_ADDR="10.0.0.2", HTTP_X_FORWARDED_FOR="6.6.6.6")
-        assert client_ip(request) == "10.0.0.2"
+        request = self.request(REMOTE_ADDR="127.0.0.1", HTTP_X_FORWARDED_FOR="6.6.6.6")
+        assert client_ip(request) == "127.0.0.1"
 
 
 @pytest.mark.django_db
@@ -108,10 +138,10 @@ class TestLoginThrottle:
             **extra,
         )
 
-    def test_username_is_locked_after_five_failures(self, client):
+    def test_account_is_locked_after_five_failures(self, client):
         User.objects.create_user("maya", password=PASSWORD)
         for i in range(5):
-            # a different address each time: only the username limit applies
+            # a different address each time: only the account limit applies
             self.post(client, "maya", "wrong", REMOTE_ADDR=f"10.0.0.{i}")
         # the right password is refused too, with the same generic message
         response = self.post(client, "maya", PASSWORD, REMOTE_ADDR="10.0.1.1")
@@ -119,21 +149,34 @@ class TestLoginThrottle:
         assert "Please check your credentials." in response.content.decode()
         assert "_auth_user_id" not in client.session
 
-    def test_address_is_locked_after_five_failures(self, client):
+    def test_spelling_variants_share_one_counter(self, client):
         User.objects.create_user("maya", password=PASSWORD)
-        for i in range(5):
-            self.post(client, f"ghost{i}", "wrong", REMOTE_ADDR="10.0.0.9")
-        response = self.post(client, "maya", PASSWORD, REMOTE_ADDR="10.0.0.9")
+        for name in ("Maya", "MAYA ", " maya", "maYa", "maya"):
+            self.post(client, name, "wrong", REMOTE_ADDR="10.0.0.1")
+        response = self.post(client, "maya", PASSWORD, REMOTE_ADDR="10.0.0.2")
         assert "_auth_user_id" not in client.session
         assert "Please check your credentials." in response.content.decode()
 
-    def test_other_users_and_addresses_are_unaffected(self, client):
+    def test_one_accounts_failures_do_not_block_others_on_the_address(self, client):
         User.objects.create_user("maya", password=PASSWORD)
         User.objects.create_user("arjun", password=PASSWORD)
         for _ in range(5):
             self.post(client, "maya", "wrong", REMOTE_ADDR="10.0.0.9")
-        response = self.post(client, "arjun", PASSWORD, REMOTE_ADDR="10.0.0.10")
+        response = self.post(client, "arjun", PASSWORD, REMOTE_ADDR="10.0.0.9")
         assert response.status_code == 302
+
+    def test_address_is_locked_after_twenty_failures(self, client):
+        User.objects.create_user("maya", password=PASSWORD)
+        for i in range(20):
+            self.post(client, f"ghost{i}", "wrong", REMOTE_ADDR="10.0.0.9")
+        response = self.post(client, "maya", PASSWORD, REMOTE_ADDR="10.0.0.9")
+        assert "_auth_user_id" not in client.session
+        assert "Please check your credentials." in response.content.decode()
+        # another address is fine
+        assert (
+            self.post(client, "maya", PASSWORD, REMOTE_ADDR="10.0.0.10").status_code
+            == 302
+        )
 
     def test_successful_logins_do_not_count(self, client):
         User.objects.create_user("maya", password=PASSWORD)
@@ -149,6 +192,41 @@ class TestLoginThrottle:
             ratelimit.record(key, 900, now=1000.0)
         assert ratelimit.exceeded(key, 5, 900, now=1899.0)
         assert not ratelimit.exceeded(key, 5, 900, now=1900.0)
+
+
+@pytest.mark.django_db
+class TestAdminLoginThrottle:
+    def post(self, client, username, password, **extra):
+        return client.post(
+            "/admin/login/",
+            {"username": username, "password": password, "next": "/admin/"},
+            **extra,
+        )
+
+    def test_correct_password_is_refused_after_the_limit(self, client):
+        User.objects.create_superuser("boss", password=PASSWORD)
+        for i in range(5):
+            self.post(client, "boss", "wrong", REMOTE_ADDR=f"10.0.0.{i}")
+        response = self.post(client, "boss", PASSWORD, REMOTE_ADDR="10.0.1.1")
+        assert response.status_code == 200
+        assert "_auth_user_id" not in client.session
+
+    def test_failures_there_and_on_the_site_share_the_counter(self, client):
+        User.objects.create_superuser("boss", password=PASSWORD)
+        for _ in range(3):
+            self.post(client, "boss", "wrong")
+        for _ in range(2):
+            client.post(
+                reverse("account:login"), {"username": "boss", "password": "wrong"}
+            )
+        response = self.post(client, "boss", PASSWORD)
+        assert "_auth_user_id" not in client.session
+        assert response.status_code == 200
+
+    def test_correct_password_still_signs_in_below_the_limit(self, client):
+        User.objects.create_superuser("boss", password=PASSWORD)
+        self.post(client, "boss", "wrong")
+        assert self.post(client, "boss", PASSWORD).status_code == 302
 
 
 @pytest.mark.django_db
@@ -270,6 +348,14 @@ class TestProductionSettings:
         assert "SECURE_SSL_REDIRECT" not in s
         assert "whitenoise" not in " ".join(s["MIDDLEWARE"])
 
+    def test_postgres_connections_are_not_kept_open_by_default(self):
+        url = "postgres://u:p@h/db"
+        assert (
+            load_settings(DATABASE_URL=url)["DATABASES"]["default"]["CONN_MAX_AGE"] == 0
+        )
+        s = load_settings(DATABASE_URL=url, DJANGO_CONN_MAX_AGE="60")
+        assert s["DATABASES"]["default"]["CONN_MAX_AGE"] == 60
+
     def test_sqlite_uses_wal(self):
         db = load_settings()["DATABASES"]["default"]
         assert db["ENGINE"] == "django.db.backends.sqlite3"
@@ -301,6 +387,55 @@ class TestProductionSettings:
         assert s["CACHES"]["default"]["OPTIONS"]["socket_timeout"] == 10
 
 
+class TestContentSecurityPolicy:
+    def test_header_is_set_in_production_settings(self):
+        s = load_settings()
+        assert "core.middleware.ContentSecurityPolicyMiddleware" in s["MIDDLEWARE"]
+        policy = s["CONTENT_SECURITY_POLICY"]
+        for part in (
+            "default-src 'self'",
+            "frame-ancestors 'none'",
+            "form-action 'self'",
+        ):
+            assert part in policy
+        assert "unsafe-inline" not in policy and "unsafe-eval" not in policy
+
+    def test_policy_can_be_overridden(self):
+        assert (
+            load_settings(DJANGO_CSP="default-src 'none'")["CONTENT_SECURITY_POLICY"]
+            == "default-src 'none'"
+        )
+
+    def test_middleware_adds_the_header(self, client):
+        with override_settings(
+            MIDDLEWARE=settings.MIDDLEWARE
+            + ["core.middleware.ContentSecurityPolicyMiddleware"],
+            CONTENT_SECURITY_POLICY="default-src 'self'",
+        ):
+            response = client.get("/healthz")
+        assert response["Content-Security-Policy"] == "default-src 'self'"
+
+    def test_no_debug_header_in_development(self):
+        s = load_settings(DJANGO_DEBUG="true")
+        assert "CONTENT_SECURITY_POLICY" not in s
+
+    def test_templates_have_no_inline_scripts_or_styles(self):
+        """The policy forbids them. (The DEBUG-only style guide is exempt.)"""
+        import re
+
+        root = Path(__file__).resolve().parent.parent
+        offenders = []
+        for path in root.glob("*/templates/**/*.html"):
+            if path.name == "styleguide.html":
+                continue
+            text = path.read_text()
+            if re.search(r"<script(?![^>]*\bsrc=)(?![^>]*json)[^>]*>", text):
+                offenders.append(f"{path.name}: inline script")
+            if re.search(r"<style\b|\sstyle=|\son[a-z]+=\"", text):
+                offenders.append(f"{path.name}: inline style or handler")
+        assert not offenders
+
+
 class TestSystemChecks:
     def ids(self):
         return {m.id for m in run_checks()}
@@ -315,6 +450,16 @@ class TestSystemChecks:
             assert "relay.W001" in self.ids()
         with override_settings(CSRF_TRUSTED_ORIGINS=["https://chat.test"]):
             assert "relay.W001" not in self.ids()
+
+    @override_settings(DEBUG=False, TRUST_CLOUDFLARE=False)
+    def test_deploy_check_warns_about_a_shared_client_address(self):
+        ids = {m.id for m in run_checks(include_deployment_checks=True)}
+        assert "relay.W002" in ids
+
+    @override_settings(DEBUG=False, TRUST_CLOUDFLARE=True)
+    def test_no_client_address_warning_when_cloudflare_is_trusted(self):
+        ids = {m.id for m in run_checks(include_deployment_checks=True)}
+        assert "relay.W002" not in ids
 
     @override_settings(DEBUG=True, ALLOWED_HOSTS=["*"])
     def test_debug_is_not_checked(self):
