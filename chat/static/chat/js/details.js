@@ -137,11 +137,7 @@
         const field = form.querySelector('input[name="muted"]');
         if (field) field.value = muted ? "0" : "1"; // the next press does the opposite
         const button = form.querySelector('button[type="submit"]');
-        if (button) {
-            button.setAttribute("aria-pressed", String(muted));
-            const label = button.querySelector("[data-mute-label]") || button;
-            label.textContent = muted ? "Unmute notifications" : "Mute notifications";
-        }
+        if (button) button.textContent = muted ? "Unmute notifications" : "Mute notifications";
         const hint = form.querySelector("[data-mute-hint]");
         if (hint) hint.hidden = !muted;
     }

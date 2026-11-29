@@ -250,14 +250,14 @@ class TestDetailsMuteForm:
         html = client.get(url).content.decode()
         assert "data-mute-form" in html
         assert 'name="muted" value="1"' in html
-        assert 'aria-pressed="false"' in html
+        assert "aria-pressed" not in html
         assert "Mute notifications" in html
         mute(room, maya)
         response = client.get(url)
         html = response.content.decode()
         assert response.context["muted"] is True
         assert 'name="muted" value="0"' in html
-        assert 'aria-pressed="true"' in html
+        assert "aria-pressed" not in html
         assert "Unmute notifications" in html
 
     def test_details_builds_only_this_rooms_summary(self, client, maya, arjun):

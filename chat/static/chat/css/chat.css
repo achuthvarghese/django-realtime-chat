@@ -996,7 +996,7 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
 .room-link__muted-state[hidden] { display: none; }
 .room-link__muted { display: block; width: 12px; height: 12px; }
 .room-link--muted .room-link__title { color: color-mix(in srgb, var(--chrome-fg) 88%, transparent); font-weight: 500; }
-.room-link--muted .room-link__preview { opacity: 0.65; }
+.room-link--muted .room-link__preview { opacity: 1; color: color-mix(in srgb, var(--chrome-fg) 85%, var(--chrome)); }
 .room-link--muted .room-link__avatar { opacity: 0.55; }
 .room-link--muted[aria-current="page"] .room-link__avatar { opacity: 0.8; }
 .room-link--muted:hover .room-link__title,
@@ -1022,4 +1022,8 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
 }
 
 /* Details: Mute toggle sits with Clear history in "This chat". */
-.details__mute { display: contents; }
+.details__mute { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-1); }
+.details__mute .field__hint[hidden] { display: none; }
+@media (pointer: coarse) {
+    .details__sec .details__link { min-height: 44px; }
+}
