@@ -11,7 +11,9 @@ Who is notified:
   `notify_direct`), unless they muted the chat.
 - Groups: people the message mentions (`notify_mentions`) and the author of
   the message it replies to, while they can still see it
-  (`notify_replies`). A mention wins when both apply. Muted groups still
+  (`notify_replies`). A mention wins when both apply; if Mentions is off
+  but Replies is on, it notifies as a reply (nothing only when both are
+  off). Muted groups still
   notify for these, since mute is quiet, not silent: "@" gets through.
 - Reactions: the author of the message, when someone else adds one, they
   are still a member who can see the message, they haven't muted the chat
