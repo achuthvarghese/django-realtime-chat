@@ -170,23 +170,36 @@ def for_new_message(room, message, memberships, mentioned, reply_to_author):
     return results
 
 
-def for_reaction(message, reactor, emoji):
+def for_reaction(message, reactor, emoji, room=None, audience=None):
     """[(user pk, payload)] (empty or one) for `reactor` adding `emoji` to
     `message`: only to its author, who must be a current member of the room
     who can see the message, hasn't muted it and wants reaction
-    notifications. Two queries at most."""
+    notifications.
+
+    `room` and `audience` (pks of current members who can see the message,
+    as set_reaction already worked out) save the lookups: two queries with
+    them (mute, settings), three without."""
     author_pk = message.user_id
     if author_pk == reactor.pk or message.is_deleted or message.is_system:
         return []
-    entry = (
-        Membership.objects.filter(room_id=message.room_id, user_id=author_pk)
-        .select_related("room")
-        .first()
-    )
-    if entry is None or entry.muted_at is not None:
-        return []
-    if not message.visible_for.filter(pk=author_pk).exists():
-        return []
+    if audience is not None and room is not None:
+        if author_pk not in audience:
+            return []
+        if Membership.objects.filter(
+            room=room, user_id=author_pk, muted_at__isnull=False
+        ).exists():
+            return []
+    else:
+        entry = (
+            Membership.objects.filter(room_id=message.room_id, user_id=author_pk)
+            .select_related("room")
+            .first()
+        )
+        if entry is None or entry.muted_at is not None:
+            return []
+        if not message.visible_for.filter(pk=author_pk).exists():
+            return []
+        room = entry.room
     pref = _preferences([author_pk])[author_pk]
     if not pref.notify_reactions:
         return []
@@ -195,7 +208,6 @@ def for_reaction(message, reactor, emoji):
         body = f"Reacted {char}: {excerpt(message.content)}"
     else:
         body = f"Reacted {char} to your message"
-    room = entry.room
     payload = _payload(
         REACTION,
         room,
@@ -257,20 +269,21 @@ def notify_new_message(room, message, memberships, mentioned, reply_to_author):
     )
 
 
-def _reaction(message, reactor, emoji):
+def _reaction(message, reactor, emoji, room=None, audience=None):
     # One notification per reactor, message and emoji per REACT_WINDOW, so
     # toggling a reaction on and off doesn't notify each time.
     key = f"notify-react:{reactor.pk}:{message.pk}:{emoji}"
     if not ratelimit.hit(key, 1, REACT_WINDOW):
         return []
-    return for_reaction(message, reactor, emoji)
+    return for_reaction(message, reactor, emoji, room=room, audience=audience)
 
 
-def notify_reaction(message, reactor, emoji):
-    """Queue the notification for a reaction just added (after commit)."""
+def notify_reaction(message, reactor, emoji, room=None, audience=None):
+    """Queue the notification for a reaction just added (after commit).
+    `room` and `audience` as for for_reaction."""
     transaction.on_commit(
         lambda: _safely(
-            lambda: _reaction(message, reactor, emoji),
+            lambda: _reaction(message, reactor, emoji, room, audience),
             reactor.pk,
             "reaction",
             message.room_id,

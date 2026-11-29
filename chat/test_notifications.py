@@ -331,6 +331,56 @@ class TestReactionHook:
 
 
 @pytest.mark.django_db
+class TestReactionQueries:
+    def test_set_reaction_passes_room_and_audience(
+        self, maya, arjun, lee, group, django_capture_on_commit_callbacks
+    ):
+        from unittest import mock
+
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from chat.reactions import set_reaction
+
+        message = say(group, arjun, "q")
+        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+            with CaptureQueriesContext(connection) as ctx:
+                with django_capture_on_commit_callbacks(execute=True):
+                    set_reaction(maya, group, str(message.id), "heart", True)
+        assert sent.call_count == 1
+        real = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if not q["sql"].startswith(("SAVEPOINT", "RELEASE"))
+        ]
+        # 6 to react and broadcast, then mute and settings for the author
+        # (membership and visibility come from the audience already loaded).
+        assert len(real) == 8
+
+    def test_with_audience(self, maya, arjun, lee, group, django_assert_num_queries):
+        message = say(group, arjun, "q")
+        with django_assert_num_queries(2):
+            result = notifications.for_reaction(
+                message, maya, "sad", room=group, audience=[maya.pk, arjun.pk]
+            )
+        assert [pk for pk, _ in result] == [arjun.pk]
+        with django_assert_num_queries(0):
+            assert (
+                notifications.for_reaction(
+                    message, maya, "sad", room=group, audience=[maya.pk]
+                )
+                == []
+            )
+        mute(group, arjun)
+        assert (
+            notifications.for_reaction(
+                message, maya, "sad", room=group, audience=[arjun.pk]
+            )
+            == []
+        )
+
+
+@pytest.mark.django_db
 class TestReactionToggleLoop:
     def test_loop_notifies_once_and_another_dm_still_gets_through(
         self, maya, arjun, lee, room, django_capture_on_commit_callbacks

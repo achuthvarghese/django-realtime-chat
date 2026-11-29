@@ -627,6 +627,18 @@ class InboxConsumer(WebsocketConsumer):
         the page shows it only while hidden."""
         self.send(text_data=json.dumps(event["data"]))
 
+    def inbox_rooms_muted(self, event):
+        """This user muted or unmuted these rooms (in any tab)."""
+        self.send(
+            text_data=json.dumps(
+                {
+                    "type": "rooms_muted",
+                    "rooms": event["rooms"],
+                    "muted": event["muted"],
+                }
+            )
+        )
+
     def inbox_room_refresh(self, event):
         """A message in the room was edited or deleted: refetch its row."""
         self.send(text_data=json.dumps({"type": "room_refresh", "room": event["room"]}))

@@ -118,9 +118,10 @@ def set_reaction(user, room, message_id, emoji, on):
             changed = deleted > 0
         frame = reactions_frame(message)
         if changed:
-            realtime.broadcast_frame_after_commit(
-                room.id, frame, visible_to=audience(message, room)
-            )
+            viewers = audience(message, room)
+            realtime.broadcast_frame_after_commit(room.id, frame, visible_to=viewers)
             if on:
-                notifications.notify_reaction(message, user, emoji)
+                notifications.notify_reaction(
+                    message, user, emoji, room=room, audience=viewers
+                )
     return frame, changed

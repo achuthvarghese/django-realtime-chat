@@ -10,6 +10,7 @@ nothing is sent if it rolls back).
 | `room_changed` | members (not the newly added)  | group renamed, people added, removed, left |
 | `room_removed` | people who lose a room         | removed, left (their other tabs), deleted |
 | `room_refresh` | people who can see the message | a message was edited or deleted           |
+| `rooms_muted`  | the person who (un)muted       | Mute toggle, Settings "Unmute selected"   |
 
 Building the frames takes a fixed number of queries however many people
 get them. A send that fails is skipped (the change is already saved and the
@@ -115,3 +116,15 @@ def room_refresh(room_id, user_pks):
     event = {"type": "inbox.room_refresh", "room": str(room_id)}
     events = [(pk, event) for pk in user_pks]
     transaction.on_commit(lambda: _send_all("room_refresh", room_id, events))
+
+
+def rooms_muted(user_pk, room_ids, muted):
+    """`user_pk` muted or unmuted these rooms: one frame to their own inbox
+    sockets (nobody else's lists change), however many rooms."""
+    room_ids = [str(room_id) for room_id in room_ids]
+    if not room_ids:
+        return
+    event = {"type": "inbox.rooms_muted", "rooms": room_ids, "muted": bool(muted)}
+    transaction.on_commit(
+        lambda: _send_all("rooms_muted", room_ids[0], [(user_pk, event)])
+    )
