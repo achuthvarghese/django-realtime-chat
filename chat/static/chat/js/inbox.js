@@ -568,6 +568,9 @@
                 }
             } else if (data.type === "room_refresh") {
                 refreshRoom(typeof data.room === "string" ? data.room : data.room?.id);
+            } else if (data.type === "notify") {
+                // notifications.js decides whether this tab shows it.
+                document.dispatchEvent(new CustomEvent("relay:notify", { detail: data }));
             } else if (data.type === "room_removed") {
                 seq += 1;
                 removedAt.set(data.room, seq);
