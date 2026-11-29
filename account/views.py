@@ -17,7 +17,8 @@ from account.forms import (
 from account.models import Preference
 from chat import services as chat_services
 from chat.presenters import display_name, initials
-from core import theme
+from core import ratelimit, theme
+from core.clientip import client_ip
 
 User = get_user_model()
 
@@ -60,12 +61,28 @@ def user_logout(request):
     return redirect("account:login")
 
 
+SIGNUP_LIMIT = 10
+SIGNUP_WINDOW = 3600
+
+
 def user_signup(request):
     if request.user.is_authenticated:
         return redirect("chat:chat")
 
     if request.method == "POST":
         form = UserSignUpForm(request.POST)
+        # Every attempt counts, so the form can't be used to probe which
+        # usernames exist.
+        if not ratelimit.hit(
+            f"signup:{client_ip(request)}", SIGNUP_LIMIT, SIGNUP_WINDOW
+        ):
+            form.add_error(None, "Too many attempts. Please try again later.")
+            context = {
+                "title": "Create account",
+                "now_text": "joining relay…",
+                "form": form,
+            }
+            return render(request, "account/signup.html", context, status=429)
         if form.is_valid():
             data = form.cleaned_data
             user = User.objects.create_user(
