@@ -24,8 +24,8 @@
         <ul class="room-list" id="room-list">
             {% for r in rooms %}
             <li>
-                <a class="room-link{% if r.unread %} room-link--unread{% endif %}" href="{% url 'chat:chat' %}?room={{ r.id }}" data-room-id="{{ r.id }}" data-room-type="{{ r.type }}" data-title="{{ r.title|lower }}"
-                   {% if r.other_username %}data-username="{{ r.other_username }}"{% endif %} data-unread="{{ r.unread }}" data-mentions="{{ r.mentions|default:0 }}"
+                <a class="room-link{% if r.muted %} room-link--muted{% elif r.unread %} room-link--unread{% endif %}" href="{% url 'chat:chat' %}?room={{ r.id }}" data-room-id="{{ r.id }}" data-room-type="{{ r.type }}" data-title="{{ r.title|lower }}"
+                   {% if r.other_username %}data-username="{{ r.other_username }}"{% endif %} data-unread="{{ r.unread }}" data-mentions="{{ r.mentions|default:0 }}" data-muted="{% if r.muted %}true{% else %}false{% endif %}"
                    title="{{ r.title }}" {% if room and r.id == room_summary.id %}aria-current="page"{% endif %}>
                     <span class="room-link__avatar-wrap">
                         <span class="avatar room-link__avatar{% if r.type == 'group' %} room-link__avatar--group{% endif %}" aria-hidden="true">{{ r.initials }}</span>
@@ -38,8 +38,9 @@
                     <span class="room-link__meta">
                         <time class="room-link__time" {% if r.last_at %}datetime="{{ r.last_at|date:'c' }}" data-relative{% endif %}>{% if r.last_at %}{{ r.last_at|date:"H:i" }}{% endif %}</time>
                         <span class="room-link__badges">
+                            <span class="room-link__muted-state" {% if not r.muted %}hidden{% endif %}>{% include "chat/partials/icon_bell_off.html" with class="room-link__muted" %}<span class="visually-hidden">Muted. </span></span>
                             <span class="badge room-link__mentions" {% if not r.mentions %}hidden{% endif %}><span aria-hidden="true">@</span><span class="visually-hidden">Mentions and replies: <span data-mention-count>{% if r.mentions > 99 %}99+{% else %}{{ r.mentions|default:0 }}{% endif %}</span>. </span></span>
-                            <span class="badge room-link__unread" {% if not r.unread %}hidden{% endif %}><span class="visually-hidden">Unread: </span><span data-unread-count>{% if r.unread > 99 %}99+{% else %}{{ r.unread }}{% endif %}</span></span>
+                            <span class="badge room-link__unread" {% if not r.unread or r.muted %}hidden{% endif %}><span class="visually-hidden">Unread: </span><span data-unread-count>{% if r.unread > 99 %}99+{% else %}{{ r.unread }}{% endif %}</span></span>
                         </span>
                     </span>
                 </a>
@@ -247,6 +248,7 @@
 
 {% block scripts %}
 {{ me.username|json_script:"me" }}
+<script src="{% static 'chat/js/notifications.js' %}" defer></script>
 <script src="{% static 'chat/js/inbox.js' %}" defer></script>
 <script src="{% static 'chat/js/details.js' %}" defer></script>
 <script src="{% static 'chat/js/new-chat.js' %}" defer></script>

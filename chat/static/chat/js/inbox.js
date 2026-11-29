@@ -82,15 +82,29 @@
 
     // Unread badges and the tab title
 
+    // A muted chat keeps counting unread (data-unread) but doesn't show it.
+    const isMuted = (link) => link.dataset.muted === "true";
+
     function setUnread(link, n, { retitle = true } = {}) {
         link.dataset.unread = String(n);
-        link.classList.toggle("room-link--unread", n > 0);
+        const shown = isMuted(link) ? 0 : n;
+        link.classList.toggle("room-link--unread", shown > 0);
         const badge = link.querySelector(".room-link__unread");
         if (badge) {
-            badge.hidden = n === 0;
+            badge.hidden = shown === 0;
             badge.querySelector("[data-unread-count]").textContent = capped(n);
         }
         if (retitle) renderTitle();
+    }
+
+    // Muted: dimmed row, a bell-off icon and "Muted" in the row's name; the
+    // unread count is hidden and the "@" badge stays.
+    function setMuted(link, muted, { retitle = true } = {}) {
+        link.dataset.muted = muted ? "true" : "false";
+        link.classList.toggle("room-link--muted", muted);
+        const state = link.querySelector(".room-link__muted-state");
+        if (state) state.hidden = !muted;
+        setUnread(link, Number(link.dataset.unread || 0), { retitle });
     }
 
     // The server caps each chat's counts at 100: show "99+" from there.
@@ -110,13 +124,13 @@
         }
     }
 
-    // "(N)" unread in the tab title; "(99+)" once the sum reaches 100 or
-    // any chat's count is capped.
+    // "(N)" in the tab title: unread in chats you haven't muted plus "@" in
+    // muted ones; "(99+)" once the sum reaches 100 or any count is capped.
     function renderTitle() {
         let total = 0;
         let anyCapped = false;
         for (const link of document.querySelectorAll(".room-link")) {
-            const n = Number(link.dataset.unread || 0);
+            const n = Number((isMuted(link) ? link.dataset.mentions : link.dataset.unread) || 0);
             total += n;
             if (n >= CAP) anyCapped = true;
         }
@@ -162,6 +176,32 @@
         return node;
     }
 
+    // Mirrors chat/templates/chat/partials/icon_bell_off.html.
+    const SVG = "http://www.w3.org/2000/svg";
+    function bellOffIcon() {
+        const svg = document.createElementNS(SVG, "svg");
+        const attrs = {
+            class: "room-link__muted",
+            width: "14",
+            height: "14",
+            viewBox: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "2",
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+            "aria-hidden": "true",
+            focusable: "false",
+        };
+        for (const [name, value] of Object.entries(attrs)) svg.setAttribute(name, value);
+        for (const d of ["M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5", "M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7", "M10.3 21a1.94 1.94 0 0 0 3.4 0", "m2 2 20 20"]) {
+            const path = document.createElementNS(SVG, "path");
+            path.setAttribute("d", d);
+            svg.append(path);
+        }
+        return svg;
+    }
+
     // Mirrors the room row in chat/templates/chat/chat.html.
     function buildRoomItem(room) {
         const link = el("a", "room-link");
@@ -171,6 +211,7 @@
         if (room.other_username) link.dataset.username = room.other_username;
         link.dataset.unread = "0";
         link.dataset.mentions = "0";
+        link.dataset.muted = "false";
         if (room.id === openRoom) link.setAttribute("aria-current", "page");
 
         const wrap = el("span", "room-link__avatar-wrap");
@@ -186,6 +227,9 @@
         text.append(el("span", "room-link__title"), el("span", "room-link__preview"));
         const meta = el("span", "room-link__meta");
         const badges = el("span", "room-link__badges");
+        const mutedState = el("span", "room-link__muted-state");
+        mutedState.hidden = true;
+        mutedState.append(bellOffIcon(), el("span", "visually-hidden", "Muted. "));
         const at = el("span", "badge room-link__mentions");
         at.hidden = true;
         at.append(el("span", null, "@"));
@@ -201,7 +245,7 @@
         const count = el("span", null, "0");
         count.dataset.unreadCount = "";
         badge.append(count);
-        badges.append(at, " ", badge);
+        badges.append(mutedState, at, " ", badge);
         meta.append(el("time", "room-link__time"), badges);
         link.append(wrap, text, meta);
 
@@ -221,6 +265,7 @@
         if (typeof room.initials === "string") {
             link.querySelector(".room-link__avatar").textContent = room.initials;
         }
+        if (typeof room.muted === "boolean" && room.muted !== isMuted(link)) setMuted(link, room.muted, { retitle: false });
         if (room.id === openRoom && Array.isArray(room.member_usernames)) {
             roomMembers = room.member_usernames;
             // chat.js keeps the mention autocomplete's members in step.
@@ -318,7 +363,8 @@
             list.prepend(link.parentElement);
         }
         if (mentions !== null && roomId !== openRoom) setMentions(link, mentions);
-        if (unread !== null && roomId !== openRoom) setUnread(link, unread);
+        if (unread !== null && roomId !== openRoom) setUnread(link, unread, { retitle: false });
+        renderTitle();
         listChanged();
         return true;
     }
@@ -505,6 +551,7 @@
                 const link = findLink(data.room.id);
                 if (link) {
                     applyIdentity(link, data.room);
+                    renderTitle();
                     listChanged();
                     // Members joined or left: refresh presence (and "· N online").
                     // Renames carry the same list; don't ping for those.
