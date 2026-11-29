@@ -50,6 +50,7 @@
 | #25 | dev-reactions | Phase 10b: reactions |
 | #26 | dev-mentions | Phase 10c: mentions |
 | #27 | dev-notifications-mute | Phase 10d: notifications and mute |
+| #28 | dev-production-release | Phase 11a: production release |
 
 ## Key decisions
 
@@ -110,8 +111,10 @@
 ## Roadmap
 
 Decided after P10d (29 Nov 2026):
-1. **P11a production release** — CONFIRMED, contract in
-   `plans/p11a-production-release.md`, branch `dev-production-release`:
+1. **P11a production release** — MERGED (#28). Next for the user: add
+   `## v1.0.0 (date)` to CHANGELOG, tag `v1.0.0`, deploy with docs/deploy.md.
+   Deferred: hash-locked requirements, self-hosted fonts (drop Google from
+   CSP), image digests. Was:
    release tags `vX.Y.Z` on master → GitHub Release → CI-built Docker image
    (recommended over a production branch); hardening (rate limits on login,
    sign-up and messages; Redis timeout bug; SQLite backups; static files;

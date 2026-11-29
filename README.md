@@ -31,3 +31,4 @@ Raw session transcripts are not stored here: they contain account details.
 | 10b reactions | `phases/reactions/` (contract and notes, condensed reports, design/QA screenshots, design mockups) | #25 |
 | 10c mentions | `phases/mentions/` (contract and notes, condensed reports, design/QA screenshots, design mockups) | #26 |
 | 10d notifications and mute | `phases/notify/` (contract and notes, condensed reports, design/QA screenshots) | #27 |
+| 11a production release | `phases/production-release/` (notes, planner/security/review/QA reports) | #28 |

@@ -23,3 +23,27 @@
 - DB: SQLite default + Postgres support (DATABASE_URL).
 - Email: free provider later; deploy: manual pull.
 - Password reset by email: SKIPPED for now. Later consider security questions / authenticator apps (orchestrator to suggest recovery codes / TOTP).
+
+## code-reviewer round 1 (2bfa49b) — sound; Redis test passes vs local redis
+- RC1 MUST be: RELAY_TRUST_CLOUDFLARE default False → behind tunnel all users share REMOTE_ADDR → site-wide login lockout. Fix: system check/warn when prod & unset (or default true in prod) + docs.
+- RC2: sign-up 10/h vs contract 5 — 10 is the orchestrator decision; update contract/docs.
+- RC3 should devops: healthcheck/deploy Host from first ALLOWED_HOSTS breaks on ".example.com" → strip dot or HEALTH_HOST.
+- RC4 should devops: backup.sh leaves truncated file on failure → .partial + mv, umask 077.
+- RC5 should devops: CI never builds Docker / runs prod path → docker build + run + curl /healthz job.
+- RC6 should devops: pin docker actions to SHAs; pip_audit blocking release → non-blocking in release / scheduled.
+- RC7 should be: login throttle key normalize username (tidy+lower); document lockout trade-off.
+- RC8 should fe: handle 4429 close with longer backoff.
+- RC9 should be: CONN_MAX_AGE=60 with Daphne threads may pile up Postgres connections → 0 for safety.
+- Nits: image digests; healthz logs exception every probe; tests in image; deploy.sh doesn't compare version; ratelimit not atomic.
+
+## user-tester round 1 (2bfa49b) — no blocking bugs; scripts team/release/test/
+- Passed: e2e smoke (prod mode), whitenoise hashed static immutable, live chat, healthz ok/503, Settings version label, login throttle generic msg, sign-up 11th → 429, flood toast, admin path, 404/500 templates, 0 tracebacks.
+- UT1 minor: login IP bucket 5/15 min blocks every account from that IP → decision: per-user 5/15 min, per-IP 20/15 min.
+- UT2 unverified 403 in sign-up loop (script race).
+- UT3 docs: seed_demo needs DEBUG on.
+- UT4 docs: throttles per-process without REDIS_URL.
+
+## security-auditor re-audit (2bfa49b) — S1,S2,S3,S4,S6,S9 fixed; PoCs team/release/recheck/
+- S5 open low: no CSP. S7: docs/deploy.md missing (docs-writer writing). S10 info: hashes/SHA pins.
+- N1 medium: /admin/login/ not throttled (100 wrong then success). N2 low: spoofed CF-Connecting-IP if port reachable → trusted proxies list. N3 low: redis password in ps. N4 low: healthz public, new redis conn, traceback per failure. N5 low: code writable by app user → root-owned, read_only, cap_drop, no-new-privileges. N6 low: CI permissions. N7 info: deploy.sh check --deploy; placeholder secret.
+## Round 1 fixes sent (backend: RC1,N2,UT1 5/acct+20/IP,RC7,N1,S5 CSP,N4,RC9,RC8 JS; devops: RC3,RC4,RC5,RC6,N3,N5,N6,N7,.env.example)
