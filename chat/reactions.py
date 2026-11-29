@@ -7,15 +7,14 @@ of everyone who can still see the message as a `reactions_updated` frame
 previews or unread counts.
 """
 
-import time
 import uuid
 
-from django.core.cache import cache
 from django.db import IntegrityError, transaction
 
 from chat import realtime
 from chat.models import Message, Reaction, ReactionEmoji
 from chat.presenters import reactions_for_message
+from core import ratelimit
 
 # One answer for every reason a reaction is refused (unknown or malformed
 # id, another room, hidden from the sender, deleted, a system event, an
@@ -44,18 +43,9 @@ def _message_id(value):
 
 def rate_limited(user_pk, now=None):
     """True when `user_pk` has sent RATE_LIMIT react frames in the last
-    RATE_WINDOW seconds; otherwise counts this one. The window lives in the
-    Django cache, so every socket of the user (in any process sharing the
-    cache) draws on it and reconnecting doesn't reset it. The read and write
-    aren't atomic: racing frames can slip a few over, never far."""
-    now = time.time() if now is None else now
-    key = f"react:{user_pk}"
-    recent = [t for t in cache.get(key, []) if now - t < RATE_WINDOW]
-    if len(recent) >= RATE_LIMIT:
-        return True
-    recent.append(now)
-    cache.set(key, recent, timeout=int(RATE_WINDOW) + 1)
-    return False
+    RATE_WINDOW seconds; otherwise counts this one. Shared by every socket
+    of the user (see core/ratelimit.py)."""
+    return not ratelimit.hit(f"react:{user_pk}", RATE_LIMIT, RATE_WINDOW, now=now)
 
 
 def _target(user, room, message_id):
