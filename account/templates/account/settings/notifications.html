@@ -33,7 +33,7 @@
 
 <section class="card settings__section" aria-labelledby="muted-label">
     <h2 id="muted-label">Muted chats</h2>
-    <p class="muted">Muted chats still show "@" for mentions and replies to you, and only those notify.</p>
+    <p class="muted">Muted chats still show “@” for mentions and replies to you, and only those notify.</p>
     <form method="post" action="{% url 'account:unmute' %}" class="settings__form" data-unmute-form>
         {% csrf_token %}
         <p class="muted" data-unmute-empty{% if muted_rooms %} hidden{% endif %}>No muted chats.</p>

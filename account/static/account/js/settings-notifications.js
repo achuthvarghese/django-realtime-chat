@@ -25,7 +25,15 @@
         return result;
     }
 
-    // Event checkboxes: save on change, revert if the save fails.
+    function el(tag, className, text) {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        if (text !== undefined) node.textContent = text;
+        return node;
+    }
+
+    // Event checkboxes: each change saves only that field (field=<name>
+    // plus its value when ticked); a failed save puts the box back.
 
     const form = document.querySelector("[data-notify-form]");
     const status = document.querySelector("[data-notify-status]");
@@ -41,19 +49,24 @@
         form.addEventListener("change", (event) => {
             const box = event.target;
             if (!(box instanceof HTMLInputElement) || box.type !== "checkbox") return;
-            // One save at a time, in order; each sends the whole form.
-            saving = saving.then(() => save(box));
+            const wanted = box.checked;
+            // One save at a time, in order.
+            saving = saving.then(() => save(box, wanted));
         });
 
-        async function save(box) {
+        async function save(box, wanted) {
             say("Saving…");
+            const body = new FormData();
+            body.append("csrfmiddlewaretoken", csrf());
+            body.append("field", box.name);
+            if (wanted) body.append(box.name, box.value || "on");
             try {
-                const result = await postForm(form.action, new FormData(form));
+                const result = await postForm(form.action, body);
                 if (!result.ok) throw new Error(result.error || "not ok");
                 say("Saved.");
             } catch (error) {
                 console.warn("Relay: couldn't save notification settings (%s).", String(error));
-                box.checked = !box.checked;
+                box.checked = !wanted;
                 say("Couldn't save that change. Check your connection and try again.", true);
             }
         }
@@ -62,6 +75,7 @@
     // This device: supported, secure, permission and the local switch.
 
     const device = document.querySelector("[data-notify-device]");
+    const tabs = window.relayTabs;
 
     function readDevice() {
         try {
@@ -82,7 +96,8 @@
     }
 
     function deviceState() {
-        if (!("Notification" in window)) return "unsupported";
+        const supported = tabs ? tabs.notificationsSupported() : "Notification" in window;
+        if (!supported) return "unsupported";
         if (!window.isSecureContext) return "insecure";
         if (Notification.permission === "denied") return "denied";
         return Notification.permission === "granted" && readDevice() ? "on" : "off";
@@ -95,18 +110,12 @@
         on: "On for this browser",
         off: "Off for this browser",
     };
+    const DENIED_HINT = "Allow notifications for this site in your browser to turn them on.";
 
-    function el(tag, className, text) {
-        const node = document.createElement(tag);
-        if (className) node.className = className;
-        if (text !== undefined) node.textContent = text;
-        return node;
-    }
-
-    // The state line stays in place (a live region that is already in the
-    // page announces its changes); the button and note are rebuilt.
+    // The state line is a live region that stays in place (so changes are
+    // announced); only its siblings, the button and a note, are replaced.
     let label = null;
-    function renderDevice({ focus = false, note = "" } = {}) {
+    function renderDevice({ focus = null, note = "" } = {}) {
         if (!device) return;
         const state = deviceState();
         device.dataset.deviceState = state;
@@ -114,18 +123,21 @@
             label = el("p", "settings__device-text");
             label.dataset.notifyDeviceText = "";
             label.setAttribute("role", "status");
+            label.tabIndex = -1;
+            device.replaceChildren(label);
         }
+        for (const node of [...device.children]) if (node !== label) node.remove();
         label.textContent = TEXT[state];
-        const parts = [label];
         if (state === "on" || state === "off") {
             const button = el("button", `btn btn--sm ${state === "on" ? "btn--ghost" : "btn--primary"}`, state === "on" ? "Turn off" : "Turn on");
             button.type = "button";
             button.dataset.deviceToggle = state === "on" ? "off" : "on";
-            parts.push(button);
+            device.append(button);
         }
-        if (note) parts.push(el("p", "field__hint settings__device-note", note));
-        device.replaceChildren(...parts);
-        if (focus) device.querySelector("button")?.focus();
+        if (state === "denied") note = note || DENIED_HINT;
+        if (note) device.append(el("p", "field__hint settings__device-note", note));
+        if (focus === "button") (device.querySelector("button") || label).focus();
+        else if (focus === "label") label.focus();
     }
 
     if (device) {
@@ -134,7 +146,7 @@
             if (!button) return;
             if (button.dataset.deviceToggle === "off") {
                 writeDevice(false);
-                renderDevice({ focus: true });
+                renderDevice({ focus: "button" });
                 return;
             }
             button.disabled = true;
@@ -151,7 +163,7 @@
             } else if (permission === "default") {
                 note = "Notifications stay off until you allow them.";
             }
-            renderDevice({ focus: true, note });
+            renderDevice({ focus: permission === "denied" ? "label" : "button", note });
         });
         // Permission can change in another tab or the browser's site settings.
         document.addEventListener("visibilitychange", () => {
@@ -160,46 +172,66 @@
         renderDevice();
     }
 
-    // Unmute selected: in place, then drop those rows.
+    // Unmute selected: in place, then drop those rows. The button waits
+    // until something is ticked (it stays enabled without JavaScript).
 
     const unmute = document.querySelector("[data-unmute-form]");
     if (unmute) {
         const unmuteStatus = unmute.querySelector("[data-unmute-status]");
+        const button = unmute.querySelector("[data-unmute-submit]");
+        const boxes = () => [...unmute.querySelectorAll('input[name="rooms"]')];
         const tell = (text, error = false) => {
             if (!unmuteStatus) return;
             unmuteStatus.textContent = text;
             unmuteStatus.classList.toggle("is-error", error);
         };
+        let busy = false;
+        const sync = () => {
+            if (button) button.disabled = busy || !boxes().some((box) => box.checked);
+        };
+        unmute.addEventListener("change", sync);
+        sync();
+
         unmute.addEventListener("submit", async (event) => {
             event.preventDefault();
-            const picked = [...unmute.querySelectorAll('input[name="rooms"]:checked')];
-            if (!picked.length) {
-                tell("Select the chats to unmute first.", true);
-                return;
-            }
-            const button = unmute.querySelector("[data-unmute-submit]");
-            if (button) button.disabled = true;
+            const picked = boxes().filter((box) => box.checked);
+            if (!picked.length || busy) return;
+            busy = true;
+            sync();
             try {
                 const result = await postForm(unmute.action, new FormData(unmute));
                 if (!result.ok || !Array.isArray(result.unmuted)) throw new Error(result.error || "not ok");
                 const done = new Set(result.unmuted.map(String));
-                for (const box of unmute.querySelectorAll('input[name="rooms"]')) {
+                // Focus goes to the next row still listed after the last one removed.
+                const all = boxes();
+                const lastIndex = Math.max(-1, ...all.map((box, i) => (done.has(box.value) ? i : -1)));
+                const next = all.slice(lastIndex + 1).find((box) => !done.has(box.value)) || [...all].reverse().find((box) => !done.has(box.value));
+                for (const box of all) {
                     if (done.has(box.value)) box.closest("li[data-room-id]")?.remove();
                 }
-                const left = unmute.querySelectorAll('input[name="rooms"]').length;
                 const n = done.size;
                 tell(`Unmuted ${n} chat${n === 1 ? "" : "s"}.`);
-                if (!left) {
+                busy = false;
+                sync();
+                if (!boxes().length) {
                     unmute.querySelector("[data-unmute-list]")?.setAttribute("hidden", "");
                     unmute.querySelector("[data-unmute-actions]")?.setAttribute("hidden", "");
                     const empty = unmute.querySelector("[data-unmute-empty]");
-                    if (empty) empty.hidden = false;
+                    if (empty) {
+                        empty.hidden = false;
+                        empty.tabIndex = -1;
+                        empty.focus();
+                    }
+                } else if (next) {
+                    next.focus();
+                } else {
+                    button?.focus();
                 }
             } catch (error) {
                 console.warn("Relay: unmuting chats failed (%s).", String(error));
                 tell("Couldn't unmute those chats. Check your connection and try again.", true);
-            } finally {
-                if (button) button.disabled = false;
+                busy = false;
+                sync();
             }
         });
     }
