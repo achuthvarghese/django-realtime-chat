@@ -61,7 +61,7 @@ def user_logout(request):
     return redirect("account:login")
 
 
-SIGNUP_LIMIT = 5
+SIGNUP_LIMIT = 10
 SIGNUP_WINDOW = 3600
 
 

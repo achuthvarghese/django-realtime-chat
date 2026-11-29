@@ -167,20 +167,20 @@ class TestSignupThrottle:
             **extra,
         )
 
-    def test_sixth_attempt_from_an_address_is_refused(self, client):
-        for n in range(5):
+    def test_eleventh_attempt_from_an_address_is_refused(self, client):
+        for n in range(10):
             assert self.post(client, n, REMOTE_ADDR="10.0.0.5").status_code == 302
             client.post(reverse("account:logout"))
-        response = self.post(client, 5, REMOTE_ADDR="10.0.0.5")
+        response = self.post(client, 10, REMOTE_ADDR="10.0.0.5")
         assert response.status_code == 429
         assert "Too many attempts" in response.content.decode()
-        assert not User.objects.filter(username="user5").exists()
+        assert not User.objects.filter(username="user10").exists()
 
     def test_another_address_is_unaffected(self, client):
-        for n in range(5):
+        for n in range(10):
             self.post(client, n, REMOTE_ADDR="10.0.0.5")
             client.post(reverse("account:logout"))
-        assert self.post(client, 9, REMOTE_ADDR="10.0.0.6").status_code == 302
+        assert self.post(client, 99, REMOTE_ADDR="10.0.0.6").status_code == 302
 
 
 @pytest.mark.django_db(transaction=True)
