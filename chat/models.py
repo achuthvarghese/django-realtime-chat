@@ -153,6 +153,11 @@ class Membership(models.Model):
     user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="memberships")
     is_admin = models.BooleanField(default=False)
     joined_at = models.DateTimeField(default=timezone.now)
+    # When the member muted the chat (None: not muted). A muted chat keeps
+    # counting unread but hides the count, stays out of the tab title and
+    # notifies only for "@" (mentions and replies). Leaving resets it, since
+    # the row goes.
+    muted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = "chat_room_members"
