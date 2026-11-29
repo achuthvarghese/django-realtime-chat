@@ -4,7 +4,15 @@ from django.contrib.auth import get_user_model
 from django.db.models import Count, Exists, F, Max, OuterRef, Q, Subquery, Value
 
 from chat.mentions import find_mentions
-from chat.models import Mention, Message, Reaction, ReactionEmoji, ReadState, Room
+from chat.models import (
+    Membership,
+    Mention,
+    Message,
+    Reaction,
+    ReactionEmoji,
+    ReadState,
+    Room,
+)
 from chat.presence import COUNT_CAP, unread_and_mentions
 
 User = get_user_model()
@@ -43,7 +51,9 @@ def _visible_texts(room, user):
     )
 
 
-def _summary_row(room, user, last_content, last_at, last_user_id, unread, mentions=0):
+def _summary_row(
+    room, user, last_content, last_at, last_user_id, unread, mentions=0, muted=False
+):
     """One sidebar row. `room.members` must be prefetched."""
     members = list(room.members.all())
     title = room_title(room, user)
@@ -60,6 +70,9 @@ def _summary_row(room, user, last_content, last_at, last_user_id, unread, mentio
         "unread": unread,
         # Unread messages that mention the user or reply to them (groups).
         "mentions": mentions,
+        # The viewer muted this chat: `unread` is still the real count, but
+        # the list hides it and leaves the chat out of the tab title.
+        "muted": bool(muted),
         "other_username": (
             others[0].username
             if room.type == Room.RoomTypes.PRIVATE and len(others) == 1
@@ -78,9 +91,17 @@ def _jsonable(row):
     return row
 
 
+def _muted_by(room, user):
+    """EXISTS: `user` muted `room` (either may be an OuterRef)."""
+    return Exists(
+        Membership.objects.filter(room=room, user=user, muted_at__isnull=False)
+    )
+
+
 def rooms_for(user, room_ids=None):
     """The user's rooms, most recently active first, with the last message
-    they can still see. `room_ids` limits it to those rooms."""
+    they can still see and whether they muted it. `room_ids` limits it to
+    those rooms."""
     # Ties on time go to the highest id (room_summaries_for_users agrees).
     visible = _visible_texts(OuterRef("pk"), user).order_by("-created_at", "-id")
     rooms = user.rooms.all()
@@ -90,6 +111,7 @@ def rooms_for(user, room_ids=None):
         last_content=Subquery(visible.values("content")[:1]),
         last_at=Subquery(visible.values("created_at")[:1]),
         last_user_id=Subquery(visible.values("user_id")[:1]),
+        muted=_muted_by(OuterRef("pk"), user),
     )
     rooms = list(rooms)
     counts = unread_and_mentions(user, [r.pk for r in rooms])
@@ -101,6 +123,7 @@ def rooms_for(user, room_ids=None):
             room.last_at,
             room.last_user_id,
             *counts[room.pk],
+            muted=room.muted,
         )
         for room in rooms
     ]
@@ -211,7 +234,10 @@ def room_summaries_for_users(room_id, users):
     }
 
     summaries = {}
-    for viewer in User.objects.filter(pk__in=pks):
+    viewers = User.objects.filter(pk__in=pks).annotate(
+        muted=_muted_by(room_id, OuterRef("pk"))
+    )
+    for viewer in viewers:
         _id, content, created_at, author_id = latest.get(
             viewer.pk, (None, None, None, None)
         )
@@ -223,6 +249,7 @@ def room_summaries_for_users(room_id, users):
                 created_at,
                 author_id,
                 *counts.get(viewer.pk, (0, 0)),
+                muted=viewer.muted,
             )
         )
     return summaries

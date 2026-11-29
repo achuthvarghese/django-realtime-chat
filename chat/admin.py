@@ -1,6 +1,6 @@
 from django.contrib import admin
 
-from chat.models import Mention, Message, Reaction, Room
+from chat.models import Membership, Mention, Message, Reaction, Room
 
 
 @admin.register(Message)
@@ -43,3 +43,12 @@ class MentionAdmin(admin.ModelAdmin):
     list_select_related = ("user",)
     raw_id_fields = ("message", "user")
     search_fields = ("message__id", "user__username")
+
+
+@admin.register(Membership)
+class MembershipAdmin(admin.ModelAdmin):
+    list_display = ("id", "room", "user", "is_admin", "joined_at", "muted_at")
+    list_filter = ("is_admin",)
+    list_select_related = ("room", "user")
+    raw_id_fields = ("room", "user")
+    search_fields = ("room__name", "user__username")
