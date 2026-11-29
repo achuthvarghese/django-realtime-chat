@@ -1,6 +1,7 @@
-// Relay tabs: loaded on every signed-in page. A visible tab says so on the
-// "relay-visibility" BroadcastChannel every second, so hidden chat tabs stay
-// quiet while you're looking at any Relay page (chat or settings). It also
+// Relay tabs: loaded on every signed-in page. Tabs tell each other when
+// they become visible or hidden on the "relay-visibility" BroadcastChannel,
+// so hidden chat tabs stay quiet while you're looking at any Relay page
+// (chat or settings). It also
 // holds the checks both notifications.js and the Settings page need:
 // whether this browser can show notifications, and which hidden tab shows
 // a given one (only one alerts). Exposed as window.relayTabs.
@@ -8,7 +9,7 @@
 (() => {
     "use strict";
 
-    const VISIBLE_WINDOW = 2000; // ms a visible beat from another tab counts
+    const VISIBLE_WINDOW = 2000; // ms a tab that just hid still counts as visible
     const UNSUPPORTED_KEY = "relay.notify.unsupported";
     const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
@@ -67,37 +68,51 @@
         }
     }
 
-    let otherVisibleAt = 0;
+    // Tabs post only when their visibility changes ("visible", "hidden",
+    // "gone" on pagehide); a new tab says "hello" and visible tabs answer.
+    // Each tab keeps the ids of the other visible tabs. A tab that hid in
+    // the last 2 seconds still counts (you may be switching between tabs).
+    const visibleTabs = new Set();
+    let otherHiddenAt = 0;
     let lastVisibleAt = document.visibilityState === "visible" ? Date.now() : 0;
     const claims = new Map(); // election key -> [{ at, id }]
     const listeners = new Set();
+    const isVisible = () => document.visibilityState === "visible";
+
+    function announce() {
+        if (isVisible()) lastVisibleAt = Date.now();
+        post({ type: isVisible() ? "visible" : "hidden", id });
+    }
 
     if (channel) {
         channel.addEventListener("message", (event) => {
             const data = event.data || {};
-            if (data.type === "visible") otherVisibleAt = Date.now();
-            else if (data.type === "claim" && claims.has(data.key)) claims.get(data.key).push({ at: Number(data.at) || 0, id: String(data.id) });
+            const from = typeof data.id === "string" ? data.id : null;
+            if (data.type === "visible" && from) {
+                visibleTabs.add(from);
+            } else if ((data.type === "hidden" || data.type === "gone") && from) {
+                if (visibleTabs.delete(from)) otherHiddenAt = Date.now();
+            } else if (data.type === "hello" && from) {
+                if (isVisible()) post({ type: "visible", id });
+            } else if (data.type === "claim" && claims.has(data.key)) {
+                claims.get(data.key).push({ at: Number(data.at) || 0, id: String(data.id) });
+            }
             for (const listener of listeners) listener(data);
         });
     }
 
-    let beatTimer = null;
-    function beat() {
-        lastVisibleAt = Date.now();
-        post({ type: "visible", at: lastVisibleAt });
-    }
-    function onVisibility() {
-        clearInterval(beatTimer);
-        beatTimer = null;
-        if (document.visibilityState !== "visible") return;
-        beat();
-        beatTimer = setInterval(beat, 1000);
-    }
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("pagehide", () => clearInterval(beatTimer));
-    onVisibility();
+    document.addEventListener("visibilitychange", () => {
+        if (!isVisible()) lastVisibleAt = Date.now();
+        announce();
+    });
+    window.addEventListener("pagehide", () => post({ type: "gone", id }));
+    window.addEventListener("pageshow", (event) => {
+        if (event.persisted) announce(); // back from the back/forward cache
+    });
+    if (isVisible()) announce();
+    post({ type: "hello", id });
 
-    const otherTabVisible = () => Date.now() - otherVisibleAt <= VISIBLE_WINDOW;
+    const otherTabVisible = () => visibleTabs.size > 0 || Date.now() - otherHiddenAt <= VISIBLE_WINDOW;
 
     // Every hidden tab gets the same notify frame; one of them shows it.
     // With Web Locks the first tab to take the frame's lock wins (it holds
