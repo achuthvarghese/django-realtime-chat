@@ -335,15 +335,16 @@ class ChatConsumer(WebsocketConsumer):
         if content is None:
             return
 
-        # Membership rows (for mute) with their users, in one query.
-        memberships = list(self.room.memberships.select_related("user"))
-        members = [entry.user for entry in memberships]
         original = None
         try:
             # Check the target and insert together; if the original is
             # removed from the database in between, the foreign key fails at
-            # commit and nothing is saved.
+            # commit and nothing is saved. The members (with their mute
+            # state, for notifications) are read in the same transaction,
+            # so visibility and notifications agree on who's in the room.
             with transaction.atomic():
+                memberships = list(self.room.memberships.select_related("user"))
+                members = [entry.user for entry in memberships]
                 original = self.reply_target(payload)
                 message = Message.objects.create(
                     content=content, room=self.room, user=self.user, reply_to=original
@@ -625,6 +626,18 @@ class InboxConsumer(WebsocketConsumer):
         """A browser notification for this user (see chat/notifications.py);
         the page shows it only while hidden."""
         self.send(text_data=json.dumps(event["data"]))
+
+    def inbox_rooms_muted(self, event):
+        """This user muted or unmuted these rooms (in any tab)."""
+        self.send(
+            text_data=json.dumps(
+                {
+                    "type": "rooms_muted",
+                    "rooms": event["rooms"],
+                    "muted": event["muted"],
+                }
+            )
+        )
 
     def inbox_room_refresh(self, event):
         """A message in the room was edited or deleted: refetch its row."""

@@ -10,7 +10,6 @@ from django.urls import reverse
 from chat.models import Membership, Room
 from chat.tests import (  # noqa: F401 (fixtures)
     arjun,
-    count_queries,
     group,
     inbox_sends,
     lee,
@@ -234,11 +233,23 @@ class TestMuteEndpoint:
         with django_capture_on_commit_callbacks(execute=True):
             client.post(self.url(room), {"muted": "1"}, **JSON)
         assert inbox_sends == [
-            (maya.pk, {"type": "inbox.room_refresh", "room": str(room.id)})
+            (
+                maya.pk,
+                {"type": "inbox.rooms_muted", "rooms": [str(room.id)], "muted": True},
+            )
         ]
         inbox_sends.clear()
         with django_capture_on_commit_callbacks(execute=True):
-            client.post(self.url(room), {"muted": "1"}, **JSON)  # no change
+            client.post(self.url(room), {"muted": "0"}, **JSON)
+        assert inbox_sends == [
+            (
+                maya.pk,
+                {"type": "inbox.rooms_muted", "rooms": [str(room.id)], "muted": False},
+            )
+        ]
+        inbox_sends.clear()
+        with django_capture_on_commit_callbacks(execute=True):
+            client.post(self.url(room), {"muted": "0"}, **JSON)  # no change
         assert inbox_sends == []
 
 
@@ -371,6 +382,45 @@ class TestNotificationSettings:
             "notify_show_text": False,
         }
 
+    def test_field_saves_only_that_setting(self, client, maya):
+        """A stale tab posting its whole form for one change mustn't
+        overwrite a setting changed elsewhere meanwhile."""
+        from account.models import Preference
+
+        Preference.objects.create(user=maya)
+        client.force_login(maya)
+        # Another tab turned reactions off.
+        client.post(self.url, {"field": "notify_reactions"}, **JSON)
+        # This tab still shows reactions on, and turns replies off.
+        stale = {
+            "field": "notify_replies",
+            "notify_direct": "on",
+            "notify_mentions": "on",
+            "notify_reactions": "on",
+            "notify_show_text": "on",
+        }
+        response = client.post(self.url, stale, **JSON)
+        assert response.json()["notify_replies"] is False
+        pref = Preference.objects.get(user=maya)
+        assert (pref.notify_replies, pref.notify_reactions) == (False, False)
+        assert pref.notify_direct and pref.notify_mentions and pref.notify_show_text
+
+    def test_field_on(self, client, maya):
+        from account.models import Preference
+
+        Preference.objects.create(user=maya, notify_direct=False)
+        client.force_login(maya)
+        client.post(self.url, {"field": "notify_direct", "notify_direct": "on"}, **JSON)
+        assert Preference.objects.get(user=maya).notify_direct is True
+
+    def test_unknown_field(self, client, maya):
+        from account.models import Preference
+
+        client.force_login(maya)
+        response = client.post(self.url, {"field": "palette"}, **JSON)
+        assert response.status_code == 400
+        assert not Preference.objects.filter(user=maya).exists()
+
     def test_save_keeps_appearance(self, client, maya):
         from account.models import Preference
 
@@ -471,7 +521,18 @@ class TestUnmuteSelected:
         assert response.status_code == 302
         assert response.url == "/account/settings/notifications/"
 
-    def test_refresh_goes_to_own_inbox_per_changed_room(
+    def test_no_js_nothing_selected(self, client, maya, room):
+        from django.contrib.messages import get_messages
+
+        mute(room, maya)
+        client.force_login(maya)
+        response = client.post(self.url, {})
+        assert response.url == "/account/settings/notifications/"
+        notices = [m.message for m in get_messages(response.wsgi_request)]
+        assert notices == ["Select the chats to unmute first."]
+        assert muted_at(room, maya) is not None
+
+    def test_one_frame_to_own_inbox_for_every_changed_room(
         self,
         client,
         maya,
@@ -481,11 +542,59 @@ class TestUnmuteSelected:
         inbox_sends,
         django_capture_on_commit_callbacks,
     ):
+        others = []
+        for i in range(30):
+            r = Room.objects.create(name=f"g{i}", type=Room.RoomTypes.GROUP)
+            r.members.add(maya, arjun)
+            mute(r, maya)
+            others.append(r)
         mute(room, maya)
         mute(room, arjun)
+        mute(group, arjun)  # not maya's mute: ignored
+        client.force_login(maya)
+        ids = [str(room.id), str(group.id)] + [str(r.id) for r in others]
+        with django_capture_on_commit_callbacks(execute=True):
+            client.post(self.url, {"rooms": ids}, **JSON)
+        [(pk, event)] = inbox_sends
+        assert pk == maya.pk
+        assert event["type"] == "inbox.rooms_muted"
+        assert event["muted"] is False
+        assert sorted(event["rooms"]) == sorted([str(room.id)] + ids[2:])
+
+    def test_nothing_changed_sends_nothing(
+        self, client, maya, room, inbox_sends, django_capture_on_commit_callbacks
+    ):
         client.force_login(maya)
         with django_capture_on_commit_callbacks(execute=True):
-            client.post(self.url, {"rooms": [str(room.id), str(group.id)]}, **JSON)
-        assert inbox_sends == [
-            (maya.pk, {"type": "inbox.room_refresh", "room": str(room.id)})
+            client.post(self.url, {"rooms": [str(room.id)]}, **JSON)
+        assert inbox_sends == []
+
+
+@pytest.mark.django_db(transaction=True)
+class TestRoomsMutedFrame:
+    async def test_inbox_forwards_the_frame(self, maya, arjun, room):
+        from channels.db import database_sync_to_async
+
+        from chat.services import set_muted
+        from chat.tests import make_inbox
+
+        mine, theirs = make_inbox(maya), make_inbox(arjun)
+        for inbox in (mine, theirs):
+            await inbox.connect()
+            await inbox.receive_json_from()  # presence snapshot
+        await database_sync_to_async(set_muted)(maya, room, True)
+
+        async def frames(inbox):
+            seen = []
+            while not await inbox.receive_nothing(timeout=0.2):
+                frame = await inbox.receive_json_from()
+                if frame["type"] != "presence":
+                    seen.append(frame)
+            return seen
+
+        assert await frames(mine) == [
+            {"type": "rooms_muted", "rooms": [str(room.id)], "muted": True}
         ]
+        assert await frames(theirs) == []
+        for inbox in (mine, theirs):
+            await inbox.disconnect()

@@ -288,9 +288,11 @@ class TestSeedDemo:
         ops = rows["Ops"]
         # Muted: the real count stays, "@" still shows.
         assert (ops["muted"], ops["unread"], ops["mentions"]) == (True, 6, 1)
-        # The tab title counts only unmuted chats: "(12)" becomes "(6)".
+        # The tab title counts unread in unmuted chats plus "@" in muted
+        # ones: "(12)" becomes "(7)".
         assert sum(r["unread"] for r in rows.values()) == 12
-        assert sum(r["unread"] for r in rows.values() if not r["muted"]) == 6
+        title = sum(r["mentions"] if r["muted"] else r["unread"] for r in rows.values())
+        assert title == 7
 
         arjun = User.objects.get(username="arjun")
         assert [r["title"] for r in room_summaries(arjun) if r["muted"]] == ["Lee Chen"]

@@ -113,7 +113,7 @@ MAX_UNMUTE = 500
 def set_muted(user, room, muted):
     """Mute or unmute `room` for `user` (a member). Muting an already muted
     chat keeps its original muted_at. Returns True if anything changed; a
-    change refreshes the room's row in the user's own lists only."""
+    change reaches the user's own lists only (`rooms_muted`)."""
     with transaction.atomic():
         entry = Membership.objects.filter(room=room, user=user)
         if muted:
@@ -123,7 +123,7 @@ def set_muted(user, room, muted):
         else:
             changed = entry.filter(muted_at__isnull=False).update(muted_at=None)
         if changed:
-            live_rooms.room_refresh(room.id, [user.pk])
+            live_rooms.rooms_muted(user.pk, [room.id], muted)
     return bool(changed)
 
 
@@ -173,6 +173,5 @@ def unmute_rooms(user, room_ids):
             Membership.objects.filter(
                 user=user, room_id__in=changed, muted_at__isnull=False
             ).update(muted_at=None)
-            for room_id in changed:
-                live_rooms.room_refresh(room_id, [user.pk])
+            live_rooms.rooms_muted(user.pk, changed, False)
     return [str(room_id) for room_id in changed]

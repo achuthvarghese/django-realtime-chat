@@ -1,16 +1,13 @@
 """Browser notifications (P10d): who is notified, what the frame says, rate
 limits, reactions, edits, and the socket path end to end."""
 
-from datetime import timedelta
-
 import pytest
 from channels.db import database_sync_to_async
 from django.contrib.auth import get_user_model
-from django.utils import timezone
 
 from account.models import Preference
 from chat import notifications
-from chat.models import Membership, Message, Room
+from chat.models import Membership, Message
 from chat.test_mute import mute
 from chat.tests import (  # noqa: F401 (fixtures)
     arjun,
@@ -105,7 +102,7 @@ class TestGroup:
         result = build(group, say(group, named, "@arjun look"), mentioned=[arjun])
         assert list(result) == [arjun.pk]
         assert result[arjun.pk]["kind"] == "mention"
-        assert result[arjun.pk]["title"] == "Maya Patel in Design team"
+        assert result[arjun.pk]["title"] == "Maya Patel mentioned you in Design team"
         assert result[arjun.pk]["body"] == "@arjun look"
         assert result[arjun.pk]["tag"] == f"room:{group.id}"
 
@@ -115,6 +112,12 @@ class TestGroup:
             group, say(group, maya, "a", reply_to=original), reply_to_author=lee.pk
         )
         assert {pk: p["kind"] for pk, p in result.items()} == {lee.pk: "reply"}
+
+    def test_reply_title(self, named, arjun, lee, group):
+        original = say(group, lee, "q")
+        message = say(group, named, "a", reply_to=original)
+        result = build(group, message, reply_to_author=lee.pk)
+        assert result[lee.pk]["title"] == "Maya Patel replied to you in Design team"
 
     def test_mention_wins_over_reply(self, maya, arjun, lee, group):
         original = say(group, lee, "q")
@@ -328,14 +331,121 @@ class TestReactionHook:
 
 
 @pytest.mark.django_db
+class TestReactionQueries:
+    def test_set_reaction_passes_room_and_audience(
+        self, maya, arjun, lee, group, django_capture_on_commit_callbacks
+    ):
+        from unittest import mock
+
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from chat.reactions import set_reaction
+
+        message = say(group, arjun, "q")
+        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+            with CaptureQueriesContext(connection) as ctx:
+                with django_capture_on_commit_callbacks(execute=True):
+                    set_reaction(maya, group, str(message.id), "heart", True)
+        assert sent.call_count == 1
+        real = [
+            q["sql"]
+            for q in ctx.captured_queries
+            if not q["sql"].startswith(("SAVEPOINT", "RELEASE"))
+        ]
+        # 6 to react and broadcast, then mute and settings for the author
+        # (membership and visibility come from the audience already loaded).
+        assert len(real) == 8
+
+    def test_with_audience(self, maya, arjun, lee, group, django_assert_num_queries):
+        message = say(group, arjun, "q")
+        with django_assert_num_queries(2):
+            result = notifications.for_reaction(
+                message, maya, "sad", room=group, audience=[maya.pk, arjun.pk]
+            )
+        assert [pk for pk, _ in result] == [arjun.pk]
+        with django_assert_num_queries(0):
+            assert (
+                notifications.for_reaction(
+                    message, maya, "sad", room=group, audience=[maya.pk]
+                )
+                == []
+            )
+        mute(group, arjun)
+        assert (
+            notifications.for_reaction(
+                message, maya, "sad", room=group, audience=[arjun.pk]
+            )
+            == []
+        )
+
+
+@pytest.mark.django_db
+class TestReactionToggleLoop:
+    def test_loop_notifies_once_and_another_dm_still_gets_through(
+        self, maya, arjun, lee, room, django_capture_on_commit_callbacks
+    ):
+        from unittest import mock
+
+        from chat.models import Room
+        from chat.reactions import set_reaction
+
+        message = say(room, arjun, "q")
+        dm = Room.objects.create(name="arjun-lee", type=Room.RoomTypes.PRIVATE)
+        dm.members.add(arjun, lee)
+        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+            with django_capture_on_commit_callbacks(execute=True):
+                for _ in range(8):
+                    set_reaction(maya, room, str(message.id), "heart", True)
+                    set_reaction(maya, room, str(message.id), "heart", False)
+            assert [c.args[0] for c in sent.call_args_list] == [arjun.pk]
+            # Another person's direct message still reaches arjun.
+            notifications.send(build(dm, say(dm, lee, "hi")).items(), lee.pk)
+        assert [c.args[0] for c in sent.call_args_list] == [arjun.pk, arjun.pk]
+        assert sent.call_args_list[1].args[1]["data"]["kind"] == "direct"
+
+
+def make_users_pks(count):
+    from chat.tests import make_users
+
+    return [u.pk for u in make_users("s", count)]
+
+
+@pytest.mark.django_db
 class TestRateLimit:
     def test_eleventh_is_dropped(self, maya, arjun):
         from unittest import mock
 
         payload = {"kind": "direct", "room": "r"}
+        senders = make_users_pks(11)
         with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
-            notifications.send([(arjun.pk, payload)] * 11 + [(maya.pk, payload)])
+            for sender in senders:
+                notifications.send([(arjun.pk, payload)], sender)
+            notifications.send([(maya.pk, payload)], senders[0])
         assert [c.args[0] for c in sent.call_args_list] == [arjun.pk] * 10 + [maya.pk]
+
+    def test_one_sender_cant_use_up_the_budget(self, maya, arjun, lee):
+        """One sender's 10 DMs, then a second sender still notifies."""
+        from unittest import mock
+
+        payload = {"kind": "direct", "room": "r"}
+        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+            for _ in range(10):
+                notifications.send([(arjun.pk, payload)], maya.pk)
+            assert sent.call_count == notifications.SENDER_LIMIT
+            notifications.send([(arjun.pk, payload)], lee.pk)
+        assert sent.call_count == notifications.SENDER_LIMIT + 1
+
+    def test_refused_per_sender_doesnt_count_overall(self, maya, arjun):
+        from django.core.cache import cache
+
+        payload = {"kind": "direct", "room": "r"}
+        from unittest import mock
+
+        with mock.patch("chat.notifications.realtime.send_to_inbox"):
+            for _ in range(10):
+                notifications.send([(arjun.pk, payload)], maya.pk)
+        assert len(cache.get(f"notify:{arjun.pk}")) == notifications.SENDER_LIMIT
 
     def test_window_is_a_minute(self):
         from core import ratelimit
@@ -356,7 +466,7 @@ class TestRateLimit:
                 raise RuntimeError("down")
 
         with mock.patch("chat.notifications.realtime.send_to_inbox", flaky):
-            notifications.send([(maya.pk, payload), (arjun.pk, payload)])
+            notifications.send([(maya.pk, payload), (arjun.pk, payload)], 0)
         assert calls == [maya.pk, arjun.pk]
         assert "Couldn't send a direct notification" in caplog.text
 
@@ -423,7 +533,8 @@ class TestSocketPath:
             elif frame["type"] == "notify":
                 notified.append(frame["body"])
         assert activity[-1] == 12
-        assert notified == [f"m{i}" for i in range(10)]
+        # One sender reaches a person at most SENDER_LIMIT times a minute.
+        assert notified == ["m0", "m1", "m2"]
         await socket.disconnect()
         await inbox.disconnect()
 
