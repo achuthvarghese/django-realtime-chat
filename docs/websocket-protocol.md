@@ -55,7 +55,7 @@ it doesn't return to the list by itself.
 | `4401` | Not signed in | Room socket: the page goes to sign-in. Inbox socket: no reconnect |
 | `4403` | Not a member of the room any more | Room socket: "You're no longer in" pane |
 | `4404` | Room unknown or deleted | Room socket: "was deleted" pane |
-| `4429` | Too many refused write frames (flood) | The page shows offline and reconnects with backoff |
+| `4429` | Too many refused write frames (flood) | The page shows offline and waits 10 seconds before it reconnects (other closes back off from 1 to 15 seconds) |
 
 Codes 4000 to 4999 are reserved for applications, and these are Relay's.
 
@@ -75,7 +75,8 @@ whose `for` is the frame type, and saves nothing:
 
 A socket that keeps sending write frames after 20 refused frames in a row is
 closed with `4429`. Only an accepted write resets the count, so sending other
-frames doesn't clear it.
+frames doesn't clear it. The page waits 10 seconds before it reconnects after
+`4429`, so a flood can't keep reopening the socket.
 
 The count lives in the shared Django cache. Set `REDIS_URL` when you run more
 than one process, so every process shares it. See

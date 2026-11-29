@@ -3,7 +3,7 @@
 | URL | Name | Who | Screen |
 | --- | --- | --- | --- |
 | `/` | `core:home` | Signed out | Home page. Signed-in users are redirected to `/chat/` |
-| `/account/login/` | `account:login` | Signed out | Sign in. Accepts a same-site `?next=`. After 5 failed sign-ins in 15 minutes for a name or an address, further attempts are refused with "Please check your credentials." |
+| `/account/login/` | `account:login` | Signed out | Sign in. Accepts a same-site `?next=`. After 5 failed sign-ins in 15 minutes for an account, or 20 for an address, further attempts are refused with "Please check your credentials." The name is normalised first (trimmed, lower case) |
 | `/account/signup/` | `account:signup` | Signed out | Create account; signs the new user in. Each POST counts; the 11th attempt from one address in an hour gets HTTP `429` and "Too many attempts. Please try again later." |
 | `/account/logout/` | `account:logout` | Signed in | POST only; returns to sign in |
 | `/chat/` | `chat:chat` | Signed in | Room list; `?room=<uuid>` opens a room. A room you can't open (not a member, deleted, unknown or a bad id) redirects to `/chat/` with the notice "That chat isn’t available. You may have been removed, or it was deleted." |
@@ -24,7 +24,7 @@
 | `/account/settings/password/` | `account:settings_password` | Signed in | Change password |
 | `/styleguide/` | `core:styleguide` | Debug only | Component gallery |
 | `/healthz` | `core:healthz` | Anyone | JSON `{"status", "version", "db", "redis"}`; `200` when healthy, `503` when the database or Redis is down. No login; see [architecture.md](./architecture.md#health-check) |
-| `/<DJANGO_ADMIN_PATH>` | | Staff | Django admin. The path defaults to `/admin/` and is set with `DJANGO_ADMIN_PATH` |
+| `/<DJANGO_ADMIN_PATH>` | | Staff | Django admin. The path defaults to `/admin/` and is set with `DJANGO_ADMIN_PATH`. Its sign-in shares the sign-in limits above |
 | `ws(s)://<host>/chat/<uuid>` | | Room members | Live room socket, see [websocket-protocol.md](./websocket-protocol.md) |
 
 ## Home

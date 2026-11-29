@@ -56,12 +56,15 @@ root is loaded automatically; real environment variables take precedence.
 | `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS` | `true` | Whether the HSTS header covers subdomains. |
 | `DJANGO_ADMIN_PATH` | `admin/` | URL prefix of the Django admin. Must end with `/`. |
 | `DJANGO_SESSION_COOKIE_AGE` | `1209600` (14 days) | Session lifetime in seconds. |
-| `DJANGO_CONN_MAX_AGE` | `60` | Seconds a Postgres connection is kept open. Used only with `DATABASE_URL`. |
+| `DJANGO_CONN_MAX_AGE` | `0` | Seconds a Postgres connection is kept open. `0` opens a new connection per request. Used only with `DATABASE_URL`; `60` is a common choice. |
 | `DATABASE_URL` | unset | A `postgres://` (or `postgresql://`) URL. Switches the database from SQLite to Postgres. |
 | `RELAY_VERSION` | `dev` | The release label shown in Settings and `/healthz`. The production image sets it. |
-| `RELAY_TRUST_CLOUDFLARE` | `false` | Use the `CF-Connecting-IP` header as the client address, for rate limits. Turn on only behind Cloudflare. |
+| `RELAY_TRUST_CLOUDFLARE` | `false` | Use the `CF-Connecting-IP` header as the client address, for rate limits, but only when the connecting peer is in `RELAY_TRUSTED_PROXIES`. Turn on behind Cloudflare. Without it, `check --deploy` warns (`relay.W002`). |
+| `RELAY_TRUSTED_PROXIES` | `127.0.0.1,::1,172.16.0.0/12` | Comma-separated addresses or networks of the proxies (the tunnel daemon) whose `CF-Connecting-IP` header is believed. |
+| `RELAY_HEALTH_HOST` | first `DJANGO_ALLOWED_HOSTS` entry | `Host` header that the container health check and `scripts/deploy.sh` send to `/healthz`. Must be in `DJANGO_ALLOWED_HOSTS`. |
+| `DJANGO_CSP` | built-in policy | Full `Content-Security-Policy` header value. Replaces the built-in policy; set it to an empty value to turn the header off. See [Content Security Policy](#content-security-policy). |
 | `REDIS_URL` | unset | Use the Redis channel layer and cache instead of the in-memory ones. |
-| `DJANGO_SEED_DEMO` | `true` | Set to `false` to stop `seed_demo --if-debug` from loading [demo data](./demo-data.md) |
+| `DJANGO_SEED_DEMO` | `true` | Set to `false` to stop `seed_demo --if-debug` from loading [demo data](./demo-data.md). `seed_demo` also needs `DJANGO_DEBUG=true`: without it the command refuses to run. |
 | `SQLITE_PATH` | `./db.sqlite3` | Location of the SQLite database file. |
 
 The production variables that Compose reads from `.env` (`RELAY_IMAGE_OWNER`,
@@ -83,8 +86,14 @@ The production variables that Compose reads from `.env` (`RELAY_IMAGE_OWNER`,
   includes them. They report an error when `ALLOWED_HOSTS` is `*` (`relay.E001`)
   or empty (`relay.E002`), and a warning when `DJANGO_CSRF_TRUSTED_ORIGINS` is
   empty (`relay.W001`). They are skipped in debug mode.
+- Relay's system checks also include `relay.W002`, a warning in
+  `check --deploy` when `RELAY_TRUST_CLOUDFLARE` is off.
 - Logs go to standard output at `WARNING` and above; `django.request` logs
   at `ERROR`.
+- Relay outside debug mode sends a `Content-Security-Policy` header (see
+  [Content Security Policy](#content-security-policy)). The HTML templates use
+  no inline scripts: the scripts that used to be inline are files under
+  `static/`.
 - Use `REDIS_URL` whenever more than one process serves WebSockets; the
   in-memory layer cannot pass messages between processes. Presence, typing
   and unread updates depend on it in the same way.
@@ -115,8 +124,11 @@ The production variables that Compose reads from `.env` (`RELAY_IMAGE_OWNER`,
   channel layer and the cache. redis-py 8 uses 5 seconds by default, the same
   as the blocking pop that `channels_redis` waits on, so an idle socket could
   get a `TimeoutError`. The timeout must stay above that wait.
-- Sign-in and sign-up are rate limited per address and per name. See
+- Sign-in, the admin sign-in and sign-up are rate limited. See
   [Rate limits](#rate-limits).
+- Without `REDIS_URL`, each process keeps its own rate-limit counters, so the
+  limits are per process, not per deployment. Set `REDIS_URL` for every limit to
+  hold across processes.
 
 ## Notifications
 
@@ -139,12 +151,31 @@ one process. Each limit is a sliding window; the details are in
 
 | Limit | Per | Result when exceeded |
 | --- | --- | --- |
-| Failed sign-ins: 5 in 15 minutes | Username, and client address | Sign-in refused with the usual "Please check your credentials." even for the right password |
+| Failed sign-ins: 5 in 15 minutes | Account (username, normalised: trimmed, lower case, spaces and underscores merged) | Sign-in refused with the usual "Please check your credentials." even for the right password |
+| Failed sign-ins: 20 in 15 minutes | Client address | Same refusal, for every account from that address |
 | Sign-up attempts: 10 in an hour | Client address | Form shows "Too many attempts. Please try again later." with HTTP `429` |
-| Write frames (`save_message`, `edit_message`, `delete_message`, `clear_room`): 20 in 10 seconds | User, across all sockets | Error frame `429` "Slow down". A socket that keeps sending is closed with `4429` |
+| Write frames (`save_message`, `edit_message`, `delete_message`, `clear_room`): 20 in 10 seconds | User, across all sockets | Error frame `429` "Slow down". A socket that keeps sending is closed with `4429`; the page waits 10 seconds before it reconnects |
 
-The client address is `REMOTE_ADDR`, or the `CF-Connecting-IP` header when
-`RELAY_TRUST_CLOUDFLARE=true`. `X-Forwarded-For` is never used.
+The admin sign-in (`DJANGO_ADMIN_PATH`) shares the sign-in counters, so a failure
+on either page counts on both.
+
+The client address is `REMOTE_ADDR`. The `CF-Connecting-IP` header replaces it
+only when `RELAY_TRUST_CLOUDFLARE=true` **and** the connecting peer is in
+`RELAY_TRUSTED_PROXIES` (default: loopback and `172.16.0.0/12`, the Docker bridge
+range). `X-Forwarded-For` is never used.
+
+## Content Security Policy
+
+Outside debug mode the app sends:
+
+```text
+default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' data:;
+style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com;
+frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+```
+
+Google Fonts are the only outside host. Set `DJANGO_CSP` to replace the whole
+policy, for example to add another host. An empty value sends no header.
 
 ## Upgrading
 

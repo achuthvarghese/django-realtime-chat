@@ -40,14 +40,16 @@ RELAY_TEST_REDIS_URL=redis://localhost:6379/0 pytest
 
 | Class | Covers |
 | --- | --- |
-| `TestHealthz` | `/healthz` works without login and gives the version; `503` when the database or Redis is down |
+| `TestHealthz` | `/healthz` works without login and gives the version; `503` when the database or Redis is down, with one warning line; the answer is reused for 5 seconds |
 | `TestVersionLabel` | The Settings footer shows the release |
-| `TestClientIp` | `REMOTE_ADDR` by default; `CF-Connecting-IP` only when trusted; a malformed header falls back; `X-Forwarded-For` is never used |
-| `TestLoginThrottle` | Five failures lock a name and an address for 15 minutes, with the usual message; other names and addresses are unaffected; successful sign-ins don't count; the window expires |
+| `TestClientIp` | `REMOTE_ADDR` by default; `CF-Connecting-IP` only when `RELAY_TRUST_CLOUDFLARE` is on and the peer is in `RELAY_TRUSTED_PROXIES`; a header from any other peer is ignored; the trusted list is configurable; a malformed header falls back; `X-Forwarded-For` is never used |
+| `TestLoginThrottle` | Five failures lock an account for 15 minutes, with the usual message; spelling variants of a name share one counter; 20 failures lock an address; other accounts on the address are unaffected; successful sign-ins don't count; the window expires |
+| `TestAdminLoginThrottle` | The admin sign-in is refused after the limit, even with the right password, and shares the site's failure counters |
 | `TestSignupThrottle` | The eleventh attempt from one address in an hour is refused with `429`; another address is unaffected |
 | `TestSocketWriteThrottle` | A flood gets `429` "Slow down" and then the socket closes with `4429`; other frames aren't throttled |
-| `TestProductionSettings` | Defaults and environment overrides for HSTS, the HTTPS redirect, cookies and the session age; debug has no hardening; SQLite uses WAL; `DATABASE_URL` switches to Postgres and must be a postgres URL; the Redis socket timeout is above the blocking pop |
-| `TestSystemChecks` | `relay.E001` for `*` in `ALLOWED_HOSTS`; `relay.W001` for empty `CSRF_TRUSTED_ORIGINS`; nothing in debug |
+| `TestProductionSettings` | Defaults and environment overrides for HSTS, the HTTPS redirect, cookies and the session age; debug has no hardening; SQLite uses WAL; `DATABASE_URL` switches to Postgres and must be a postgres URL; Postgres connections aren't kept open by default (`DJANGO_CONN_MAX_AGE=0`); the Redis socket timeout is above the blocking pop |
+| `TestContentSecurityPolicy` | The header is set outside debug and can be replaced with `DJANGO_CSP`; the middleware adds it; templates have no inline scripts or styles |
+| `TestSystemChecks` | `relay.E001` for `*` in `ALLOWED_HOSTS`; `relay.W001` for empty `CSRF_TRUSTED_ORIGINS`; `relay.W002` in `check --deploy` when `RELAY_TRUST_CLOUDFLARE` is off; nothing in debug |
 | `TestRedisChannelLayerIdle` | An idle `receive` doesn't time out (regression for the 5-second blocking pop). Skipped unless `RELAY_TEST_REDIS_URL` is set |
 
 New in `chat/tests.py` for the live-room fixes:
@@ -187,11 +189,19 @@ built:
   `manage.py check --settings=realtime_chat.settings_test`, then `pytest`.
 - **test_postgres**: the same migrations check and suite on PostgreSQL 17,
   with `DATABASE_URL` set. Runs on Python 3.12.
-- **pip_audit**: `pip-audit` on `requirements.txt`, which must be clean. The
-  dev requirements are reported but don't fail the build.
+- **pip_audit**: `pip-audit` on `requirements.txt`. The job reports only when a
+  release tag is being built, so a new advisory can't block a release.
+- **docker_smoke**: builds the production `Dockerfile` and runs it read-only,
+  with all capabilities dropped and as a non-root user. It checks `/healthz`
+  (version `ci`), a static file, the login page, the image's own health check,
+  that the process isn't root, and that the root filesystem is read-only.
 - **e2e_smoke**: the [browser smoke test](#browser-smoke-test) against
   `runserver` with Redis and demo data. On failure it uploads the screenshot
   and `server.log`.
+
+`.github/workflows/audit.yml` runs `pip-audit` on both requirement files every
+Monday, so new advisories show up without a push. A failing run is the
+notification.
 
 `.github/workflows/release.yml` runs on `vX.Y.Z` tags: it runs the checks,
 builds and pushes the image to GitHub Container Registry, and creates the

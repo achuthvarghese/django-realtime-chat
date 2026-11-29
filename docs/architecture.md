@@ -273,7 +273,8 @@ ones never count against the user.
 
 | Limit | Key | Code |
 | --- | --- | --- |
-| Failed sign-ins, 5 per 15 minutes | `login:user:<username>` and `login:ip:<client address>` | `account/forms.py: UserLoginForm` |
+| Failed sign-ins, 5 per 15 minutes per account | `login:user:<normalised username>` | `account/throttle.py` (used by `UserLoginForm` and the admin login, `account/admin.py`) |
+| Failed sign-ins, 20 per 15 minutes per client address | `login:ip:<client address>` | `account/throttle.py` |
 | Sign-up attempts, 10 per hour | `signup:<client address>` (every POST counts) | `account/views.py: user_signup` |
 | Write frames, 20 per 10 seconds | `ws:write:<user id>` (all of the user's sockets) | `chat/channels/consumers.py: allow_write` |
 
@@ -282,11 +283,16 @@ write frames without an accepted one in between is closed with `4429`. A
 refused sign-in shows the same message as a wrong password, and a refused
 sign-up gets HTTP `429` with the form.
 
+Sign-in counts failures only. The username is normalised first (trimmed, lower
+case, runs of spaces or underscores merged into one underscore), so spelling
+variants share one counter. The admin sign-in form uses the same counters.
+
 The client address comes from `core/clientip.py: client_ip`. Behind the
 Cloudflare Tunnel the peer address is the tunnel, so the visitor's address is
-in `CF-Connecting-IP`. That header is used only when `RELAY_TRUST_CLOUDFLARE`
-is on, because anyone can send it. A malformed value falls back to the peer
-address. `X-Forwarded-For` is never read.
+in `CF-Connecting-IP`. That header is believed only when `RELAY_TRUST_CLOUDFLARE`
+is on **and** the connecting peer is in `RELAY_TRUSTED_PROXIES` (default
+loopback and `172.16.0.0/12`). Anyone else can send the header. A malformed
+value falls back to the peer address. `X-Forwarded-For` is never read.
 
 **Redis timeout.** With `REDIS_URL` set, the channel layer and the cache both
 use `socket_timeout` 10 seconds (`REDIS_SOCKET_TIMEOUT`). The channel layer
@@ -303,6 +309,8 @@ container, the tunnel and monitoring. It needs no login and returns no secrets:
 {"status": "ok", "version": "1.2.3", "db": "ok", "redis": "ok"}
 ```
 
+- The answer is cached for 5 seconds per process (`HEALTH_CACHE_SECONDS`), so
+  polling can't load the database or Redis. A failed check shows within 5 seconds.
 - `version` is `RELAY_VERSION` (`dev` outside the image).
 - `db` is `ok` or `error` after `SELECT 1`.
 - `redis` is `disabled` when `REDIS_URL` is unset, otherwise `ok` or `error`
@@ -314,16 +322,22 @@ container, the tunnel and monitoring. It needs no login and returns no secrets:
 The path is exempt from the HTTPS redirect (`SECURE_REDIRECT_EXEMPT`), so it
 answers over plain HTTP on the server. Django still checks the `Host` header
 against `ALLOWED_HOSTS`. The Docker `HEALTHCHECK` and `scripts/deploy.sh` send
-the first allowed host. See [deploy.md](./deploy.md#healthz-returns-400-or-the-wrong-host).
+`RELAY_HEALTH_HOST` when it is set, otherwise the first allowed host. See [deploy.md](./deploy.md#healthz-returns-400-or-the-wrong-host).
 
 ## Deployment checks and HTTPS
 
 Outside debug mode, `settings.py` turns on HTTPS hardening: secure session and
 CSRF cookies, `SECURE_PROXY_SSL_HEADER` (`X-Forwarded-Proto: https`), HSTS from
 `DJANGO_SECURE_HSTS_SECONDS`, HTTP to HTTPS redirect from
-`DJANGO_SECURE_SSL_REDIRECT`, `same-origin` referrers and `nosniff`. Relay's
-system checks (`core/checks.py`) report `*` or an empty `ALLOWED_HOSTS` as
-errors, and an empty `CSRF_TRUSTED_ORIGINS` as a warning. The admin lives at
+`DJANGO_SECURE_SSL_REDIRECT`, `same-origin` referrers, `nosniff` and a
+Content-Security-Policy (`core/middleware.py`; replace it with `DJANGO_CSP`).
+The policy allows Google Fonts and nothing else outside the site. The templates
+have no inline scripts; their scripts are static files.
+
+Relay's system checks (`core/checks.py`) report `*` or an empty `ALLOWED_HOSTS`
+as errors, and an empty `CSRF_TRUSTED_ORIGINS` as a warning. `check --deploy`
+also warns (`relay.W002`) when `RELAY_TRUST_CLOUDFLARE` is off, because every
+visitor then shares one address for the address-based limits. The admin lives at
 `DJANGO_ADMIN_PATH`. Logs go to stdout. The full list of variables is in
 [setup.md](./setup.md#environment-variables).
 
@@ -332,8 +346,9 @@ errors, and an empty `CSRF_TRUSTED_ORIGINS` as a warning. The admin lives at
 | Concern | Where it's handled |
 | --- | --- |
 | Signed-in only | `login_required` on views; consumers close with `4401` for anonymous users |
-| Brute force and flooding | Sign-in (per name and per address), sign-up (per address) and socket writes (per user) are rate limited; see [Rate limits](#rate-limits). Refusals use the same messages as ordinary errors |
-| Client address | `REMOTE_ADDR`, or `CF-Connecting-IP` only when `RELAY_TRUST_CLOUDFLARE` is on. `X-Forwarded-For` is never trusted |
+| Brute force and flooding | Sign-in (5 per account, 20 per address), sign-up (10 per hour per address) and socket writes (20 per 10 seconds per user) are rate limited; see [Rate limits](#rate-limits). Refusals use the same messages as ordinary errors |
+| Client address | `REMOTE_ADDR`, or `CF-Connecting-IP` only when `RELAY_TRUST_CLOUDFLARE` is on and the peer is in `RELAY_TRUSTED_PROXIES`. `X-Forwarded-For` is never trusted |
+| Browser scripts and styles | A Content-Security-Policy header limits scripts, styles, fonts and connections to the site (plus Google Fonts and WebSockets) |
 | Transport | Outside debug: HTTPS redirect, HSTS, secure cookies; see [Deployment checks and HTTPS](#deployment-checks-and-https) |
 | Room membership | Views look rooms up through `request.user.rooms`; `ChatConsumer` checks membership on connect **and on every frame**, and removal or deletion closes open sockets (`4403`/`4404`). On connect it joins the room group before checking, so a removal can't slip between the two |
 | Message visibility | Room events about messages carry the ids of the people allowed to see them (`visible_to`); each socket drops the frame unless its user is listed. People who cleared their history, joined later or were just removed don't get the text. See [websocket-protocol.md](./websocket-protocol.md#who-gets-room-frames) |

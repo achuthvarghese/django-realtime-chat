@@ -20,25 +20,42 @@ codes or an authenticator app as options.
   from the HTTPS redirect.
 - Release label: `RELAY_VERSION` (set by the image) shows in the Settings menu
   and in `/healthz`. It reads `dev` outside the image.
-- Rate limits: sign-in, 5 failures in 15 minutes per name and per address
-  (same message as a wrong password); sign-up, 10 attempts an hour per address
-  (HTTP `429`); socket writes (`save_message`, `edit_message`, `delete_message`,
-  `clear_room`), 20 in 10 seconds per user. A refused write gets a `429` error
-  frame, "Slow down", and a socket that keeps flooding closes with `4429`.
-  Details in [architecture.md](./docs/architecture.md#rate-limits).
+- Rate limits: sign-in, 5 failures in 15 minutes per account (the username is
+  normalised first) and 20 per client address; the admin sign-in shares the same
+  counters. Refusals give the same message as a wrong password. Sign-up, 10
+  attempts an hour per client address (HTTP `429`). Socket writes
+  (`save_message`, `edit_message`, `delete_message`, `clear_room`), 20 in 10
+  seconds per user. A refused write gets a `429` error frame, "Slow down", and a
+  socket that keeps flooding closes with `4429`; the page waits 10 seconds
+  before it reconnects. Details in
+  [architecture.md](./docs/architecture.md#rate-limits).
 - `core/clientip.py`: the client address comes from `REMOTE_ADDR`, or from
-  `CF-Connecting-IP` when `RELAY_TRUST_CLOUDFLARE=true`. `X-Forwarded-For` is
-  never used.
+  `CF-Connecting-IP` when `RELAY_TRUST_CLOUDFLARE=true` and the peer is in
+  `RELAY_TRUSTED_PROXIES` (default loopback and `172.16.0.0/12`). `X-Forwarded-For`
+  is never used.
+- `RELAY_TRUSTED_PROXIES` and `RELAY_HEALTH_HOST` (the `Host` header for the
+  health check). `DJANGO_CSP` replaces the built-in Content-Security-Policy.
+- Content-Security-Policy outside debug: scripts, styles, fonts, images and
+  connections are limited to the site, plus Google Fonts and WebSockets. The
+  templates' inline scripts moved to static files.
+- `/healthz` answers are cached for 5 seconds per process.
+- Containers in `docker-compose.prod.yml` run read-only, with all capabilities
+  dropped and `no-new-privileges`. Redis reads its password from a config file
+  in memory, not from the command line.
+- `scripts/deploy.sh` runs `manage.py check --deploy` in the new image before it
+  switches anything; errors stop the deploy.
 - Production settings. Read from the environment: `DJANGO_SECURE_HSTS_SECONDS`
   (default 3600), `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS`,
   `DJANGO_SECURE_SSL_REDIRECT` (default on), `DJANGO_ADMIN_PATH` (default
   `admin/`) and `DJANGO_SESSION_COOKIE_AGE`. Fixed: `SECURE_REFERRER_POLICY`
   is `same-origin`. Logs go to standard output.
 - System checks (`core/checks.py`): `relay.E001` for `*` in `ALLOWED_HOSTS`,
-  `relay.E002` for an empty `ALLOWED_HOSTS`, and `relay.W001` for empty
-  `CSRF_TRUSTED_ORIGINS`.
+  `relay.E002` for an empty `ALLOWED_HOSTS`, `relay.W001` for empty
+  `CSRF_TRUSTED_ORIGINS`, and `relay.W002` (in `check --deploy`) when
+  `RELAY_TRUST_CLOUDFLARE` is off.
 - Postgres: set `DATABASE_URL=postgres://…` to use it instead of SQLite.
-  `DJANGO_CONN_MAX_AGE` sets how long connections are kept (default 60 s).
+  `DJANGO_CONN_MAX_AGE` sets how long connections are kept (default 0: a new
+  connection per request).
 - `Dockerfile`: the production image. Multi-stage, runs as a non-root user,
   serves static files with WhiteNoise (`collectstatic` runs at build), has a
   `HEALTHCHECK` on `/healthz`, and takes `ARG RELAY_VERSION`.
@@ -55,7 +72,10 @@ codes or an authenticator app as options.
   the GitHub Release from the matching CHANGELOG section.
 - CI: a `test_postgres` job (the suite on PostgreSQL 17), an `e2e_smoke` job
   (one Playwright test: sign in, send, and a second user receives it), a
-  `pip_audit` job, and a Redis service for the channel-layer regression test.
+  `docker_smoke` job (builds the production image and runs it read-only, as a
+  non-root user, and checks `/healthz`), a `pip_audit` job, and a Redis service
+  for the channel-layer regression test. `.github/workflows/audit.yml` runs
+  `pip-audit` on both requirement files every week.
 - `core/test_production.py` and `conftest.py` (clears the cache around each
   test).
 
@@ -71,7 +91,10 @@ codes or an authenticator app as options.
 - SQLite: `timeout` is 5 seconds (was 20), and the connection runs in WAL mode
   with `synchronous=NORMAL`. Existing database files switch to WAL on first use.
 - Redis: the channel layer and the cache use a 10-second socket timeout
-  (`REDIS_SOCKET_TIMEOUT`).
+  (`REDIS_SOCKET_TIMEOUT`). Without `REDIS_URL`, rate limits and the health
+  check's cache are per process.
+- `seed_demo` refuses to run when `DJANGO_DEBUG` is off (`--if-debug` exits
+  quietly instead).
 - Outside debug mode: HTTPS redirect, HSTS (1 hour by default, set with
   `DJANGO_SECURE_HSTS_SECONDS`) and `SECURE_REFERRER_POLICY`. Static files are
   hashed and compressed by WhiteNoise.
