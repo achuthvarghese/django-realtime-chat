@@ -211,6 +211,14 @@ class Command(BaseCommand):
                     last_read_at=now - timedelta(minutes=minutes),
                 )
 
+        for username, room_key, minutes in data.MUTED:
+            Membership.objects.filter(
+                room=rooms[room_key], user=users[username]
+            ).update(muted_at=now - timedelta(minutes=minutes))
+
+        for username, values in data.NOTIFY.items():
+            Preference.objects.update_or_create(user=users[username], defaults=values)
+
         for username, room_key, minutes in data.CLEARED:
             older = Message.objects.filter(
                 room=rooms[room_key], created_at__lt=now - timedelta(minutes=minutes)

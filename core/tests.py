@@ -269,6 +269,39 @@ class TestSeedDemo:
         assert page and not any(m["reactions"] for m in page)
 
     @override_settings(DEBUG=True)
+    def test_mutes_and_notification_settings_seeded(self):
+        from account.models import Preference
+        from chat.models import Membership
+        from chat.presenters import room_summaries
+
+        self.run()
+        User = get_user_model()
+        muted = set(
+            Membership.objects.exclude(muted_at=None).values_list(
+                "user__username", "room__name"
+            )
+        )
+        assert muted == {("maya", "Ops"), ("arjun", "arjun-lee")}
+
+        maya = User.objects.get(username="maya")
+        rows = {r["title"]: r for r in room_summaries(maya)}
+        ops = rows["Ops"]
+        # Muted: the real count stays, "@" still shows.
+        assert (ops["muted"], ops["unread"], ops["mentions"]) == (True, 6, 1)
+        # The tab title counts only unmuted chats: "(12)" becomes "(6)".
+        assert sum(r["unread"] for r in rows.values()) == 12
+        assert sum(r["unread"] for r in rows.values() if not r["muted"]) == 6
+
+        arjun = User.objects.get(username="arjun")
+        assert [r["title"] for r in room_summaries(arjun) if r["muted"]] == ["Lee Chen"]
+
+        lee = Preference.objects.get(user__username="lee")
+        assert lee.notify_show_text is False
+        assert lee.palette == "midnight"  # appearance kept
+        assert all(getattr(lee, f) for f in Preference.NOTIFY_FIELDS[:-1])
+        assert Preference.for_user(maya).notify_show_text is True
+
+    @override_settings(DEBUG=True)
     def test_second_run_skips(self):
         from chat.models import Message
 
