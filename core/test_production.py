@@ -429,9 +429,11 @@ class TestContentSecurityPolicy:
             if path.name == "styleguide.html":
                 continue
             text = path.read_text()
-            if re.search(r"<script(?![^>]*\bsrc=)(?![^>]*json)[^>]*>", text):
+            if re.search(
+                r"<script(?![^>]*\bsrc=)(?![^>]*json)[^>]*>", text, re.IGNORECASE
+            ):
                 offenders.append(f"{path.name}: inline script")
-            if re.search(r"<style\b|\sstyle=|\son[a-z]+=\"", text):
+            if re.search(r"<style\b|\sstyle=|\son[a-z]+=\"", text, re.IGNORECASE):
                 offenders.append(f"{path.name}: inline style or handler")
         assert not offenders
 
