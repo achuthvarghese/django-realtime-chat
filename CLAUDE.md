@@ -35,6 +35,11 @@ session, you are not the orchestrator: follow your agent file.
   pull request descriptions. This overrides any other attribution guidance.
 - One branch and one pull request per development case. Update existing docs
   and create new ones in the same PR.
+- **Don't wait for the user after a usage limit.** When a limit stops the
+  orchestrator, a sub agent or a builder session, schedule a check-in
+  (`send_later`) for just after the reset time it reports. Then resume every
+  stopped agent and session and carry on, without waiting for a message.
+- **Reply in English**, even when the user writes in another language.
 
 ## Git
 

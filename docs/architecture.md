@@ -36,7 +36,7 @@ flowchart LR
 
 | App | Responsibility | Key files |
 | --- | --- | --- |
-| `core` | Design system, base template, theme options, home page, error pages, style guide | `theme.py`, `context_processors.py`, `static/core/`, `templates/core/` |
+| `core` | Design system, base template, theme options, home page, error pages, style guide, the shared rate limit | `theme.py`, `context_processors.py`, `ratelimit.py`, `static/core/`, `templates/core/` |
 | `account` | Sign in, create account, sign out, settings, saved appearance | `forms.py`, `views.py`, `models.py` (`Preference`) |
 | `chat` | Rooms, messages, chat screen, starting chats, history, presence, unread | `models.py`, `views.py`, `services.py`, `presenters.py`, `presence.py`, `channels/consumers.py` |
 | `realtime_chat` | Settings, URL and WebSocket routing, ASGI/WSGI entry points | `settings.py`, `urls.py`, `asgi.py` |
@@ -45,15 +45,16 @@ Inside `chat`, each module has one job:
 
 | Module | Job |
 | --- | --- |
-| `services.py` | Create rooms: people search, direct chats, groups |
+| `services.py` | Create rooms (people search, direct chats, groups) and mute them: `set_muted`, `muted_rooms`, `unmute_rooms` |
 | `groups.py` | Group rules: add, remove, rename, admins, leave, delete; writes group events |
-| `live_rooms.py` | After a commit, tell each affected person's inbox sockets that a room was added, changed, removed or needs a refresh. `room_changed` is one frame for every member; `room_added` summaries for any number of people are built with a fixed number of queries. A failed send is skipped and logged once per action (frame type, room id, failed user ids, count), so it never breaks the request |
+| `live_rooms.py` | After a commit, tell each affected person's inbox sockets that a room was added, changed, removed or needs a refresh, or (to the person alone) that they muted or unmuted rooms (`rooms_muted`). `room_changed` is one frame for every member; `room_added` summaries for any number of people are built with a fixed number of queries. A failed send is skipped and logged once per action (frame type, room id, failed user ids, count), so it never breaks the request |
 | `realtime.py` | Channel layer group names and helpers for sending to room and inbox sockets from views. The `*_after_commit` helpers queue room events until the transaction commits, keep their order, send nothing on rollback, and log failed sends |
 | `reactions.py` | Reactions: check and save a `react` frame (`set_reaction`), the per-user rate limit (`rate_limited`), and who gets `reactions_updated` (current members who can still see the message) |
 | `mentions.py` | Mentions: find the members a text names (`find_mentions`), make a message's `Mention` rows match (`sync_mentions`) and remove them on delete (`clear_mentions`); rows record the text, and every "for you" reader filters by `visible_for` |
-| `presenters.py` | Turn rooms and messages into plain data for templates, JSON and sockets, including every message's `reactions` and `mentions` lists |
+| `notifications.py` | Browser notifications: who is notified about a new message (`for_new_message`) or an added reaction (`for_reaction`), the title and body (100-character excerpt, or a fixed phrase with **Show message text** off), the rate limits, and sending `inbox.notify` to each recipient's inbox after commit. See [Notifications](#notifications) |
+| `presenters.py` | Turn rooms and messages into plain data for templates, JSON and sockets, including every message's `reactions` and `mentions` lists and each room's `muted` flag |
 | `presence.py` | Online status (`Connection`), and unread and mention counts (`ReadState`) |
-| `views.py` | HTTP: chat page, people search, start chats, history pages, Details panel, group actions |
+| `views.py` | HTTP: chat page, people search, start chats, history pages, Details panel, group actions, mute |
 | `channels/consumers.py` | WebSockets: `ChatConsumer` (one room) and `InboxConsumer` (everything else) |
 
 ## Request flow
@@ -147,8 +148,8 @@ rate limit and then calls `chat/reactions.py: set_reaction`:
 Deleting a message removes its reactions in the same transaction, and the
 deleted message's `message_updated` carries `"reactions": []`.
 
-The rate limit (`rate_limited`) keeps each user's recent `react` times in
-the Django cache under `react:<user id>`: at most 10 frames in 5 seconds,
+The rate limit (`rate_limited`) uses `core/ratelimit.py` and keeps each
+user's recent `react` times in the Django cache under `react:<user id>`: at most 10 frames in 5 seconds,
 shared by all of the user's sockets, so reconnecting or opening more tabs
 doesn't reset it. A locked database answers `503` instead of closing the
 socket.
@@ -193,6 +194,66 @@ mentioned ids and, for a reply, the original's author if they can still see
 it. Each inbox socket uses them to set `for_you` and drops them: the client
 frame has only `unread`, `mentions`, `for_you` and the message.
 
+### Notifications
+
+The server decides who is notified and what it says; the page decides only
+whether this tab shows it.
+
+1. `handle_save_message` loads the room's `Membership` rows with their users
+   (one query, inside the save transaction) and, after the room and inbox
+   frames, calls `notifications.notify_new_message`. After commit,
+   `for_new_message` picks the candidates: the other member of a direct chat
+   unless they muted it, or in a group the mentioned members and the
+   replied-to author who can still see the original (muted groups included).
+   It drops the author, loads the candidates' `Preference` rows in one query
+   (none when there are no candidates), applies the `notify_*` settings and
+   builds the payloads. Edits never call it.
+2. `chat/reactions.py: set_reaction`, when a reaction is added, calls
+   `notify_reaction` with the room and the audience it already worked out.
+   `for_reaction` checks that the author isn't the reactor, is in the
+   audience, hasn't muted the chat and has `notify_reactions` on (two
+   queries).
+3. `send` checks the rate limits with `core/ratelimit.py`, then sends
+   `{"type": "inbox.notify", "data": <frame>}` to the recipient's inbox
+   group. `InboxConsumer.inbox_notify` forwards `data` as the `notify` frame
+   (see [websocket-protocol.md](./websocket-protocol.md#notifications-in-the-browser)).
+   A failed build or send is logged and skipped.
+
+`core/ratelimit.py: hit(key, limit, window)` is a sliding window kept in the
+Django cache: it returns `True` and records the event when fewer than
+`limit` events happened in the last `window` seconds. A refused event isn't
+recorded. Read and write aren't atomic, so racing callers can slip a few
+over. Keys: `react:<user>` (10 per 5 s), `notify:<recipient>:<sender>` (3 per
+60 s), `notify:<recipient>` (10 per 60 s), `notify-react:<reactor>:<message>:<emoji>`
+(1 per 300 s).
+
+In the browser:
+
+- `core/js/tabs.js` (every signed-in page, `window.relayTabs`) tracks which
+  Relay tabs are visible over the `relay-visibility` BroadcastChannel. Tabs
+  post only when their visibility changes (`visible`, `hidden`, `gone` on
+  `pagehide`); a new tab says `hello` and visible tabs answer. A tab that
+  hid in the last 2 seconds still counts as visible. It elects one hidden
+  tab to show each notification (a Web Lock, or 150 ms of claims without
+  one), relays `read` (a room was opened) and `deleted` (a message was
+  deleted) messages between tabs, and holds the support check: no
+  `Notification`, a mobile browser, or a constructor that threw before
+  (`localStorage` `relay.notify.unsupported`) means not supported.
+- `chat/js/inbox.js` dispatches each `notify` frame as a `relay:notify`
+  event, and each `rooms_muted` frame as `relay:rooms-muted` (for the
+  Details toggle) after updating the rows.
+- `chat/js/notifications.js` (chat page) shows a `relay:notify` event when
+  the browser supports it, the page is a secure context, permission is
+  granted, `relay.notify.device` is `on`, the tab is hidden, no other tab is
+  visible and this tab wins the election. It keeps the shown notifications
+  by tag and closes a room's when the room is opened or the tab becomes
+  visible (and tells other tabs with `read`), and a message's when
+  `chat.js` reports it deleted (`relay:message-deleted`, passed on as
+  `deleted`). A click focuses the window and opens the room.
+- `account/js/settings-notifications.js` runs Settings → Notifications: the
+  device switch (asks permission only on Turn on), single-field saves and
+  Unmute selected in place.
+
 ### Presence
 
 Each inbox socket stores a `Connection` row and pings every 30 seconds. A user
@@ -212,6 +273,7 @@ process simply expire.
 | Group permissions | `chat/groups.py` checks admin rights server-side for rename, remove, admin changes and delete; the panel only hides controls |
 | Reply quotes | A quote's author and text go only to people who can see the original. Everyone else gets only its id with `"available": false`, on the page, in history and in every frame; inbox frames carry no quote. A refused reply gets one fixed error whatever the reason, and `?before=` in history accepts only messages you can see, since hidden ids now reach the client as `reply_to.id` |
 | Mentions | Mention lists, "@" counts and `for_you` reach only people who can see the message: counts and history filter on `visible_for`, and frames use the same `visible_to` lists as the message. Edits match against current members other than the author, not against who can still see the message, so the author can't tell who cleared their history. Clearing your history removes your mentions in what you cleared. A reply counts as "for you" only while you can see your original. The server-only ids in `inbox.message` events never reach the client |
+| Notifications | Built on the server per recipient, only for current members who can see the message (`visible_for`, and the reply author only while they can see the original). With **Show message text** off the frame has no message text. Titles and bodies are plain text, and the page shows them with the `Notification` API (never as HTML) and builds the click link from the room id, not the frame's `url`. Mute and unmute change only your own `Membership` (404 for rooms you're not in; Unmute selected ignores other ids and looks at 500 at most) and tell only your own tabs. Redirects after a mute accept only a same-site `next` |
 | Reactions | Reactions and the names of who reacted go only to people who can see the message: on the page, in history and in `reactions_updated` (current members in the message's `visible_for`). A refused `react` gets one fixed error whatever the reason, and each user may send at most 10 `react` frames in 5 seconds |
 | Message ownership | Edit and delete only match the sender's own, undeleted, non-system messages |
 | Cross-site WebSockets | `AllowedHostsOriginValidator` checks the `Origin` header against `ALLOWED_HOSTS` |
@@ -230,7 +292,7 @@ plain CSS and JavaScript:
 | Tokens and components | `core/static/core/css/tokens.css`, `relay.css` |
 | Theme | `core/static/core/js/theme.js` plus an inline script in `core/base.html` that applies the theme before first paint |
 | Screens | `core/css/home.css`, `account/css/auth.css`, `account/css/settings.css`, `chat/css/chat.css` |
-| Behaviour | `account/js/auth.js`, `chat/js/chat.js`, `chat/js/inbox.js`, `chat/js/new-chat.js` |
+| Behaviour | `core/js/tabs.js` (every signed-in page), `account/js/auth.js`, `account/js/settings-notifications.js`, `chat/js/chat.js`, `chat/js/inbox.js`, `chat/js/details.js`, `chat/js/notifications.js`, `chat/js/new-chat.js` |
 
 The only external resource is Google Fonts (Sora, Manrope, JetBrains Mono),
 each with a system-font fallback. See [design-system.md](./design-system.md).
@@ -248,4 +310,5 @@ each with a system-font fallback. See [design-system.md](./design-system.md).
 - The `react` rate limit lives in the Django cache. With `REDIS_URL` set the
   cache is Redis, shared by every process, so each user has one window;
   without it the cache is in-memory per process (see
-  [setup.md](./setup.md#production-notes)).
+  [setup.md](./setup.md#production-notes)). The notification limits use the
+  same cache and need Redis in the same way.

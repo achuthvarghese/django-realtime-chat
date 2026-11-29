@@ -82,15 +82,31 @@
 
     // Unread badges and the tab title
 
+    // A muted chat keeps counting unread (data-unread) but doesn't show it.
+    const isMuted = (link) => link.dataset.muted === "true";
+
     function setUnread(link, n, { retitle = true } = {}) {
         link.dataset.unread = String(n);
-        link.classList.toggle("room-link--unread", n > 0);
+        const shown = isMuted(link) ? 0 : n;
+        link.classList.toggle("room-link--unread", shown > 0);
         const badge = link.querySelector(".room-link__unread");
         if (badge) {
-            badge.hidden = n === 0;
+            badge.hidden = shown === 0;
             badge.querySelector("[data-unread-count]").textContent = capped(n);
         }
         if (retitle) renderTitle();
+    }
+
+    // Muted: dimmed row, a bell-off icon and "Muted" in the row's name; the
+    // unread count is hidden and the "@" badge stays.
+    function setMuted(link, muted, { retitle = true } = {}) {
+        link.dataset.muted = muted ? "true" : "false";
+        link.classList.toggle("room-link--muted", muted);
+        // The icon is in the row only while muted (thousands of rows).
+        const state = link.querySelector(".room-link__muted-state");
+        if (muted && !state) link.querySelector(".room-link__badges")?.prepend(mutedState());
+        else if (!muted && state) state.remove();
+        setUnread(link, Number(link.dataset.unread || 0), { retitle });
     }
 
     // The server caps each chat's counts at 100: show "99+" from there.
@@ -110,13 +126,13 @@
         }
     }
 
-    // "(N)" unread in the tab title; "(99+)" once the sum reaches 100 or
-    // any chat's count is capped.
+    // "(N)" in the tab title: unread in chats you haven't muted plus "@" in
+    // muted ones; "(99+)" once the sum reaches 100 or any count is capped.
     function renderTitle() {
         let total = 0;
         let anyCapped = false;
         for (const link of document.querySelectorAll(".room-link")) {
-            const n = Number(link.dataset.unread || 0);
+            const n = Number((isMuted(link) ? link.dataset.mentions : link.dataset.unread) || 0);
             total += n;
             if (n >= CAP) anyCapped = true;
         }
@@ -139,6 +155,7 @@
     const addedAt = new Map(); // room id -> seq of its latest room_added
     const fetchedAt = new Map(); // room id -> seq when the fetch that added its row started
     const touchedAt = new Map(); // room id -> seq of its latest live preview update
+    const mutedAt = new Map(); // room id -> seq of its latest rooms_muted frame
     const touch = (roomId) => {
         seq += 1;
         touchedAt.set(roomId, seq);
@@ -162,6 +179,38 @@
         return node;
     }
 
+    // Mirrors chat/templates/chat/partials/icon_bell_off.html.
+    const SVG = "http://www.w3.org/2000/svg";
+    function bellOffIcon() {
+        const svg = document.createElementNS(SVG, "svg");
+        const attrs = {
+            class: "room-link__muted",
+            width: "14",
+            height: "14",
+            viewBox: "0 0 24 24",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "2",
+            "stroke-linecap": "round",
+            "stroke-linejoin": "round",
+            "aria-hidden": "true",
+            focusable: "false",
+        };
+        for (const [name, value] of Object.entries(attrs)) svg.setAttribute(name, value);
+        for (const d of ["M8.7 3A6 6 0 0 1 18 8a21.3 21.3 0 0 0 .6 5", "M17 17H3s3-2 3-9a4.67 4.67 0 0 1 .3-1.7", "M10.3 21a1.94 1.94 0 0 0 3.4 0", "m2 2 20 20"]) {
+            const path = document.createElementNS(SVG, "path");
+            path.setAttribute("d", d);
+            svg.append(path);
+        }
+        return svg;
+    }
+
+    function mutedState() {
+        const state = el("span", "room-link__muted-state");
+        state.append(bellOffIcon(), el("span", "visually-hidden", "Muted. "));
+        return state;
+    }
+
     // Mirrors the room row in chat/templates/chat/chat.html.
     function buildRoomItem(room) {
         const link = el("a", "room-link");
@@ -171,6 +220,7 @@
         if (room.other_username) link.dataset.username = room.other_username;
         link.dataset.unread = "0";
         link.dataset.mentions = "0";
+        link.dataset.muted = "false";
         if (room.id === openRoom) link.setAttribute("aria-current", "page");
 
         const wrap = el("span", "room-link__avatar-wrap");
@@ -211,7 +261,9 @@
     }
 
     // Only the keys present are applied: room_changed frames are partial.
-    function applyIdentity(link, room) {
+    // `startedAt` is the sequence number when a fetch began (null for a live
+    // frame): a fetch older than the latest rooms_muted keeps its mute state.
+    function applyIdentity(link, room, startedAt = null) {
         if (typeof room.type === "string") link.dataset.roomType = room.type;
         if (typeof room.title === "string") {
             link.dataset.title = room.title.toLowerCase();
@@ -221,6 +273,8 @@
         if (typeof room.initials === "string") {
             link.querySelector(".room-link__avatar").textContent = room.initials;
         }
+        const muteIsNewer = startedAt === null || (mutedAt.get(room.id) ?? -1) <= startedAt;
+        if (typeof room.muted === "boolean" && muteIsNewer && room.muted !== isMuted(link)) setMuted(link, room.muted, { retitle: false });
         if (room.id === openRoom && Array.isArray(room.member_usernames)) {
             roomMembers = room.member_usernames;
             // chat.js keeps the mention autocomplete's members in step.
@@ -281,7 +335,7 @@
         } else if (moveToTop) {
             list.prepend(link.parentElement);
         }
-        applyIdentity(link, room);
+        applyIdentity(link, room, startedAt);
         applyActivity(link, room, startedAt);
         if (Array.isArray(room.member_usernames)) link.dataset.members = [...room.member_usernames].sort().join(" ");
         if (rerender) render();
@@ -318,7 +372,8 @@
             list.prepend(link.parentElement);
         }
         if (mentions !== null && roomId !== openRoom) setMentions(link, mentions);
-        if (unread !== null && roomId !== openRoom) setUnread(link, unread);
+        if (unread !== null && roomId !== openRoom) setUnread(link, unread, { retitle: false });
+        renderTitle();
         listChanged();
         return true;
     }
@@ -505,6 +560,7 @@
                 const link = findLink(data.room.id);
                 if (link) {
                     applyIdentity(link, data.room);
+                    renderTitle();
                     listChanged();
                     // Members joined or left: refresh presence (and "· N online").
                     // Renames carry the same list; don't ping for those.
@@ -521,6 +577,21 @@
                 }
             } else if (data.type === "room_refresh") {
                 refreshRoom(typeof data.room === "string" ? data.room : data.room?.id);
+            } else if (data.type === "rooms_muted") {
+                // You muted or unmuted chats (Details or Settings, any tab).
+                const muted = data.muted === true;
+                const rooms = Array.isArray(data.rooms) ? data.rooms.filter((id) => typeof id === "string") : [];
+                for (const roomId of rooms) {
+                    seq += 1;
+                    mutedAt.set(roomId, seq);
+                    const link = findLink(roomId);
+                    if (link && isMuted(link) !== muted) setMuted(link, muted, { retitle: false });
+                }
+                renderTitle();
+                document.dispatchEvent(new CustomEvent("relay:rooms-muted", { detail: { rooms, muted } }));
+            } else if (data.type === "notify") {
+                // notifications.js decides whether this tab shows it.
+                document.dispatchEvent(new CustomEvent("relay:notify", { detail: data }));
             } else if (data.type === "room_removed") {
                 seq += 1;
                 removedAt.set(data.room, seq);

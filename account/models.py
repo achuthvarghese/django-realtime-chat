@@ -5,8 +5,13 @@ from core import theme
 
 
 class Preference(models.Model):
-    """Per-user appearance settings. Rows are created on first save; until
-    then the defaults in core/theme.py apply."""
+    """Per-user appearance and notification settings. Rows are created on
+    first save; until then the defaults apply (core/theme.py for
+    appearance, every notification event on).
+
+    The notify_* fields choose which events send a browser notification
+    (see chat/notifications.py); whether notifications are on at all is a
+    per-device choice kept in the browser."""
 
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="preference"
@@ -22,7 +27,21 @@ class Preference(models.Model):
     density = models.CharField(
         max_length=12, choices=theme.DENSITIES, default=theme.DEFAULT_DENSITY
     )
+    notify_direct = models.BooleanField(default=True)
+    notify_mentions = models.BooleanField(default=True)
+    notify_replies = models.BooleanField(default=True)
+    notify_reactions = models.BooleanField(default=True)
+    # Off: notifications carry a generic body and no message text.
+    notify_show_text = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    NOTIFY_FIELDS = (
+        "notify_direct",
+        "notify_mentions",
+        "notify_replies",
+        "notify_reactions",
+        "notify_show_text",
+    )
 
     def __str__(self):
         return f"{self.user} · {self.palette}/{self.mode}/{self.density}"

@@ -127,6 +127,11 @@ Screen-specific components live with their screens:
 | `.msg--for-you` | `chat/css/chat.css` | A group message from someone else that mentions you or replies to you: a 3% accent tint (6% over `--hover` on hover) and a 3px `--you-edge` bar on the left, drawn by `::before` so nothing shifts (`CanvasText` in forced colours). Its gutter and inline times use `color-mix(in srgb, var(--muted) 88%, var(--fg))` to keep contrast on the tint |
 | `.mention-anchor`, `.mention-list`, `.mention-option` | `chat/css/chat.css` | The composer's mention autocomplete. `.mention-anchor` is a zero-height box above the reply bar and composer; `ul.mention-list[role="listbox"]` (`#mention-list`, "Mention someone") grows upward from it: up to `min(100%, 340px)` wide (full width under 600px) and `min(320px, 50vh)` tall, `--surface`, `--line` border, `--radius-md`, `--shadow-float`. Each `li.mention-option[role="option"][data-username]` holds `__avatar` (24px initials), `__name` (bold, ellipsis) and `__handle` (`@username`, `--font-mono`, `--text-xs`, `--muted`, at most 45% wide with an ellipsis). The active option has `aria-selected="true"`: a 14% accent fill and a 3px inset `--you-edge` bar (a 2px `Highlight` outline in forced colours). Options are 32px tall, 44px on coarse pointers, where the list is at most `min(4.5 × 44px + 8px, 45dvh)` tall. The textarea has `aria-autocomplete="list"`, `aria-controls="mention-list"` and `aria-activedescendant`; `#mention-status` is the polite status line |
 | `.room-link__badges`, `.room-link__mentions` | `chat/css/chat.css` | A room row's badges: `.room-link__badges` holds the "@" chip, then the unread `.badge`. `.badge.room-link__mentions` is outlined, not filled: transparent, 1px `--accent` border (`CanvasText` in forced colours), `--chrome-strong` text, weight 700. It shows an `aria-hidden` "@" and a visually hidden "Mentions and replies: N. " (`[data-mention-count]`); hidden with `[hidden]` when the count is 0. On the tablet rail (600 to 1023px), a row with the chip hides the unread badge visually but keeps it for screen readers |
+| `.room-link--muted`, `.room-link__muted-state`, `.room-link__muted` | `chat/css/chat.css` | A muted chat's row. `.room-link--muted` dims it with `color-mix` rather than `opacity`, so text keeps its contrast: title `color-mix(in srgb, var(--chrome-fg) 88%, transparent)` at weight 500, preview `color-mix(in srgb, var(--chrome-fg) 85%, var(--chrome))`, avatar at `opacity: 0.55` (0.8 for the open room, 1 in forced colours). Hover and the open room bring the title back to `--chrome-strong`. `.room-link__muted-state` sits first in `.room-link__badges` and holds the 12px bell-off icon `svg.room-link__muted` (`aria-hidden`, `color-mix(in srgb, var(--chrome-fg) 80%, transparent)`) and a visually hidden "Muted. ". It is in the row only while muted. On the tablet rail it gets a round `--chrome` backing and is hidden visually when the "@" chip shows |
+| `.details__mute` | `chat/css/chat.css` | The Details "This chat" mute form (`form[data-mute-form]`): a column with the toggle button and the `[data-mute-hint]` hint. Details buttons are 44px tall on coarse pointers |
+| `.settings__device`, `.settings__device-text`, `.settings__device-note` | `account/css/settings.css` | Settings → Notifications device block (`[data-notify-device][data-device-state]`): a `--bg` box with a `--line` border and `--radius-md`. The state text is bold, `--success` when `on`, `--muted` when `denied`, `insecure`, `unsupported` or `nojs` |
+| `.check`, `.settings__checks`, `.settings__check-group`, `.settings__status` | `account/css/settings.css` | Checkbox rows (18px boxes in `--accent`, rows 28px tall, 44px on coarse pointers); `.settings__status` is hidden while empty and `--danger` with `.is-error` |
+| `.settings__muted`, `.settings__muted-row`, `.settings__muted-avatar` | `account/css/settings.css` | The muted chats list: rows split by `--line` rules, a 28px avatar (round for groups), the name with an ellipsis and "Muted <date>" in `--text-xs` `--muted` |
 | `.msg--target` | `chat/css/chat.css` | The message you jumped to: an accent tint (`color-mix(in srgb, var(--accent) 22%, transparent)`) that fades out over 1.6s. With reduced motion, a still 16% tint for the same time. `chat.js` removes the class |
 
 ### Transcript
@@ -162,6 +167,14 @@ Screen-specific components live with their screens:
   `--focus-ring` on `:focus-visible`.
 - `.transcript` is a size container. Below 420px wide the time gutter is hidden
   and `.msg__inline-time` shows next to the name.
+
+### Icons
+
+Inline SVG partials in `chat/templates/chat/partials/` take a `class`
+(default `icon`), use `currentColor` and are `aria-hidden` with
+`focusable="false"`; the caller adds the text. `icon_bell_off.html` is a bell
+with a slash, for muted chats. `inbox.js` builds the same SVG for rows that
+are muted live (`bellOffIcon`); keep the two in step.
 
 ## Accessibility
 

@@ -8,12 +8,14 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from account.forms import (
     AppearanceForm,
+    NotificationsForm,
     ProfileForm,
     StyledPasswordChangeForm,
     UserLoginForm,
     UserSignUpForm,
 )
 from account.models import Preference
+from chat import services as chat_services
 from chat.presenters import display_name, initials
 from core import theme
 
@@ -89,6 +91,7 @@ def user_signup(request):
 SETTINGS_SECTIONS = [
     ("profile", "Profile", "account:settings_profile"),
     ("appearance", "Appearance", "account:appearance"),
+    ("notifications", "Notifications", "account:notifications"),
     ("password", "Password", "account:settings_password"),
 ]
 
@@ -135,6 +138,22 @@ def settings_password(request):
     return render_settings(request, "password", form=form)
 
 
+def _wants_json(request):
+    return "application/json" in request.headers.get("Accept", "")
+
+
+def save_preference(user, changes):
+    """Save only the given Preference fields, so two forms saving at once
+    (Appearance in one tab, Notifications in another) can't undo each other.
+    Creates the row with the defaults on first save. Returns the row."""
+    if not changes:
+        return Preference.for_user(user)
+    # update_or_create writes only `changes` (and updated_at) to an existing
+    # row, and creates a missing one with the defaults plus `changes`.
+    pref, _created = Preference.objects.update_or_create(user=user, defaults=changes)
+    return pref
+
+
 @login_required
 @require_http_methods(["GET", "POST"])
 def appearance(request):
@@ -143,17 +162,14 @@ def appearance(request):
     if request.method == "GET":
         return render_settings(request, "appearance")
     form = AppearanceForm(request.POST)
-    wants_json = "application/json" in request.headers.get("Accept", "")
+    wants_json = _wants_json(request)
     if not form.is_valid():
         if wants_json:
             return JsonResponse({"ok": False, "errors": form.errors}, status=400)
         messages.error(request, "That appearance option isn't available.")
         return redirect("account:appearance")
 
-    pref = Preference.for_user(request.user)
-    for field, value in form.changes().items():
-        setattr(pref, field, value)
-    pref.save()
+    pref = save_preference(request.user, form.changes())
 
     if wants_json:
         return JsonResponse(
@@ -166,3 +182,57 @@ def appearance(request):
         )
     messages.success(request, "Appearance saved.")
     return redirect("account:appearance")
+
+
+def _notifications_page(request, pref=None, form=None):
+    return render_settings(
+        request,
+        "notifications",
+        pref=pref or Preference.for_user(request.user),
+        muted_rooms=chat_services.muted_rooms(request.user),
+        form=form,
+    )
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def notifications(request):
+    """GET shows the Notifications section: the account's event settings
+    and the muted chats. POST saves the five event settings (an unchecked
+    box is off): JSON for scripts, a redirect back otherwise."""
+    if request.method == "GET":
+        return _notifications_page(request)
+    form = NotificationsForm(request.POST)
+    form.is_valid()  # booleans: always valid; missing means off
+    # Scripts save one checkbox at a time (`field`), so a tab with stale
+    # boxes can't overwrite the others; the no-JS form saves all five.
+    field = request.POST.get("field")
+    if field is not None and field not in Preference.NOTIFY_FIELDS:
+        if _wants_json(request):
+            return JsonResponse({"ok": False, "error": "Unknown setting"}, status=400)
+        return redirect("account:notifications")
+    fields = [field] if field else Preference.NOTIFY_FIELDS
+    pref = save_preference(request.user, {f: form.cleaned_data[f] for f in fields})
+    if _wants_json(request):
+        return JsonResponse(
+            {"ok": True, **{f: getattr(pref, f) for f in Preference.NOTIFY_FIELDS}}
+        )
+    messages.success(request, "Notification settings saved.")
+    return redirect("account:notifications")
+
+
+@login_required
+@require_POST
+def unmute(request):
+    """Unmute the selected chats (`rooms`, repeated ids). Ids that aren't
+    the user's own muted chats are ignored."""
+    selected = request.POST.getlist("rooms")
+    unmuted = chat_services.unmute_rooms(request.user, selected)
+    if _wants_json(request):
+        return JsonResponse({"ok": True, "unmuted": unmuted})
+    if not selected:
+        messages.info(request, "Select the chats to unmute first.")
+    if unmuted:
+        count = len(unmuted)
+        messages.success(request, f"Unmuted {count} chat{'s' if count != 1 else ''}.")
+    return redirect("account:notifications")

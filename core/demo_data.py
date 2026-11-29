@@ -196,3 +196,12 @@ READ = {
 
 # Clear history: (username, room) hides messages older than the given minutes.
 CLEARED = [("priya", "books", 5000)]
+
+# Muted chats: (username, room, minutes before now when muted). A muted chat
+# keeps counting unread but hides the count; only its "@" counts towards the
+# tab title. Maya's Ops keeps its "@" (Sofia's mention), so her title goes
+# from "(12)" to "(7)": 6 unread in unmuted chats plus 1 "@" in Ops.
+MUTED = [("maya", "ops", 600), ("arjun", "arjun-lee", 1440)]
+
+# Notification settings other than the defaults (every event on, with text).
+NOTIFY = {"lee": {"notify_show_text": False}}

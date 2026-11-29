@@ -16,7 +16,9 @@ hasher. No `.env` or Redis is needed.
 | File | Covers |
 | --- | --- |
 | `account/tests.py` | Login, signup, logout, `next` redirects, validation, the auth screens, settings sections, saved appearance, username rules and the rename migration, case-insensitive sign-in, account menu |
-| `core/tests.py` | Theme options, palette keys in sync across Python/CSS/JS, base template, error pages, home page, demo data seeding (including the seeded reactions, mentions and "@" counts) |
+| `core/tests.py` | Theme options, palette keys in sync across Python/CSS/JS, base template, error pages, home page, demo data seeding (including the seeded reactions, mentions and "@" counts, and the seeded mutes and notification settings with Maya's tab title sum of 7) |
+| `chat/test_mute.py` | Mute and Settings → Notifications, listed below |
+| `chat/test_notifications.py` | Browser notifications, listed below |
 | `chat/tests.py` | Chat view access, room list order and previews, history limit, initials, WebSocket auth, membership, message handling, broadcast shape, people search, direct and group creation, history paging, edit and delete, unread counts, presence, typing, the inbox socket, the chat page query budget, group rules and actions, removal over sockets, the group admin migration, room summaries, live room-list frames (added, renamed, removed, left, deleted), the live-room fixes, replies, reactions and mentions listed below |
 
 New in `chat/tests.py` for the live-room fixes:
@@ -75,6 +77,38 @@ New in `chat/tests.py` for mentions:
 | `TestMentionInboxFrames` | `room_activity` `for_you` and `mentions` per recipient (`"mention"`, `"reply"`, `null` for the sender); direct chats are never for you; `inbox_message` takes three queries and never reads the room |
 | `TestMentionSocketsRound2` | A reply to an original you cleared isn't for you; **Clear history** keeps mention rows (the author's view doesn't change) but they stop counting for you; an edit racing a delete changes nothing |
 | `TestMentionMigration` | `chat/0007_mention` applies and reverses |
+
+`chat/test_mute.py` (mute per chat):
+
+| Class | Covers |
+| --- | --- |
+| `TestMuteMigration` | `chat/0008_membership_muted_at` and `account/0003_notification_preferences` apply and reverse |
+| `TestDefaults` | Memberships start unmuted; `Preference.for_user` gives every notification setting on for users without a row; leaving resets mute |
+| `TestMutedInSummaries` | `muted` is only the viewer's own; `unread` stays the real count; no extra query in `rooms_for`; `room_summaries_for_users` matches and stays flat; the summary endpoints carry `muted` |
+| `TestMuteEndpoint` | `chat:mute`: login and POST only, 404 for non-members, JSON mute and unmute, muting again keeps `muted_at`, a bad value, the no-JS redirect, only a safe `next`, and the frame goes to the actor only |
+| `TestDetailsMuteForm` | The Details "This chat" toggle; Details builds only this room's summary |
+| `TestNotificationSettings` | The URLs; the page lists the settings and muted chats newest first, the empty state, not other people's mutes; the no-JS save (unchecked is off), the JSON save, `field` saving one setting (on and off), an unknown `field`; Appearance kept, no lost update between sections, saves use `update_fields`, the first save creates the row; login required |
+| `TestUnmuteSelected` | `account:unmute` unmutes only your own selected chats and ignores other ids, the 500 cap, the no-JS redirect and the "nothing selected" notice; one `rooms_muted` frame to your own inbox for every changed room, none when nothing changed |
+| `TestRoomsMutedFrame` | The inbox socket forwards `rooms_muted` to the actor and nobody else |
+
+`chat/test_notifications.py` (browser notifications; the cache is cleared
+around each test, since the rate limits live there):
+
+| Class | Covers |
+| --- | --- |
+| `TestDirect` | The other member is notified with the text; never the author; a muted direct chat never notifies; Direct messages off; the Mentions setting doesn't matter; Show message text off |
+| `TestGroup` | A plain message notifies nobody; mentions and replies with their titles; a mention wins over a reply; Mentions off still notifies a reply; each setting off; muted groups still notify mentions and replies; own replies and self-mentions don't notify; removed members get nothing; generic bodies; the settings query runs only when there are candidates |
+| `TestReplyVisibility` | A reply notifies the original's author only while they can see it: not after clearing history, joining later or being removed |
+| `TestExcerpt` | Short text kept; cut at 100 code points with "…"; a long message's body |
+| `TestReactions` | The author is notified (and the group title); not for your own reaction, an author who left or can't see the message, a muted chat or the setting off; Show message text off |
+| `TestReactionHook`, `TestReactionQueries` | Adding a reaction notifies, removing doesn't; `set_reaction` passes the room and audience, and the query count with them |
+| `TestReactionToggleLoop` | Toggling one emoji notifies once in 5 minutes, and another person's direct message still gets through |
+| `TestRateLimit` | The 11th in a minute is dropped; one sender can't use up the budget; a per-sender refusal doesn't count overall; the window is a minute; a failed send is logged and skipped |
+| `TestSocketPath` | End to end over the sockets: a message notifies and an edit adding a mention doesn't |
+| `TestSaveMessageQueryBudget` | `handle_save_message` takes no extra query per recipient, flat with members |
+
+`chat/tests.py: TestReactionSockets` now expects the `notify` frames
+(`direct`, then `reaction`) on the inbox socket.
 
 `TestReplyMigration` now migrates back to the latest schema when it's done,
 so later tests see every table.

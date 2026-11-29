@@ -1,11 +1,16 @@
-"""Creating rooms: direct chats between two people and group rooms."""
+"""Creating rooms (direct chats between two people and group rooms) and
+muting them."""
+
+import uuid
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Count, Q
+from django.utils import timezone
 
 from chat import live_rooms
 from chat.models import Membership, Room
+from chat.presenters import initials, room_title
 
 User = get_user_model()
 
@@ -97,3 +102,76 @@ def create_group_room(creator, name, usernames):
         room.members.add(*members)
         live_rooms.room_added(room, [creator, *members])
     return room
+
+
+# Mute
+
+# "Unmute selected" takes at most this many room ids per request.
+MAX_UNMUTE = 500
+
+
+def set_muted(user, room, muted):
+    """Mute or unmute `room` for `user` (a member). Muting an already muted
+    chat keeps its original muted_at. Returns True if anything changed; a
+    change reaches the user's own lists only (`rooms_muted`)."""
+    with transaction.atomic():
+        entry = Membership.objects.filter(room=room, user=user)
+        if muted:
+            changed = entry.filter(muted_at__isnull=True).update(
+                muted_at=timezone.now()
+            )
+        else:
+            changed = entry.filter(muted_at__isnull=False).update(muted_at=None)
+        if changed:
+            live_rooms.rooms_muted(user.pk, [room.id], muted)
+    return bool(changed)
+
+
+def muted_rooms(user):
+    """The user's muted chats, most recently muted first: [{id, title,
+    initials, is_group, muted_at}]."""
+    entries = (
+        Membership.objects.filter(user=user, muted_at__isnull=False)
+        .select_related("room")
+        .prefetch_related("room__members")
+        .order_by("-muted_at", "-id")
+    )
+    rows = []
+    for entry in entries:
+        room = entry.room
+        title = room_title(room, user)
+        rows.append(
+            {
+                "id": str(room.id),
+                "title": title,
+                "initials": initials(title),
+                "is_group": room.type == Room.RoomTypes.GROUP,
+                "muted_at": entry.muted_at,
+            }
+        )
+    return rows
+
+
+def unmute_rooms(user, room_ids):
+    """Unmute the given rooms for `user`. Ids that aren't the user's muted
+    chats (someone else's, unknown, malformed) are ignored. At most
+    MAX_UNMUTE ids are looked at. Returns the ids (strings) unmuted."""
+    ids = []
+    for value in list(room_ids)[:MAX_UNMUTE]:
+        try:
+            ids.append(uuid.UUID(str(value)))
+        except ValueError:
+            continue
+    if not ids:
+        return []
+    with transaction.atomic():
+        entries = Membership.objects.filter(
+            user=user, room_id__in=ids, muted_at__isnull=False
+        )
+        changed = list(entries.values_list("room_id", flat=True))
+        if changed:
+            Membership.objects.filter(
+                user=user, room_id__in=changed, muted_at__isnull=False
+            ).update(muted_at=None)
+            live_rooms.rooms_muted(user.pk, changed, False)
+    return [str(room_id) for room_id in changed]

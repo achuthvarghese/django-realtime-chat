@@ -104,6 +104,12 @@
 
     <section class="details__sec">
         <h3 class="section-label">This chat</h3>
+        <form method="post" action="{% url 'chat:mute' room.id %}" class="details__mute" data-mute-form>
+            {% csrf_token %}
+            <input type="hidden" name="muted" value="{% if muted %}0{% else %}1{% endif %}">
+            <button class="details__link details__link--plain" type="submit">{% if muted %}Unmute notifications{% else %}Mute notifications{% endif %}</button>
+            {% if is_group %}<p class="field__hint" data-mute-hint {% if not muted %}hidden{% endif %}>You'll still be notified about mentions and replies.</p>{% endif %}
+        </form>
         <button class="details__link details__link--plain" type="button" data-clear-room>Clear history (for you)</button>
     </section>
 

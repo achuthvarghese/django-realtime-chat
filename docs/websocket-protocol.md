@@ -5,7 +5,8 @@ The chat page opens two sockets:
 - a **room socket** for the room you have open (messages, edits, typing,
   read receipts), and
 - an **inbox socket** for everything else (presence of people you share rooms
-  with, new messages and unread counts in your other rooms).
+  with, new messages and unread counts in your other rooms, mutes, and
+  browser notifications).
 
 Both pass through `AllowedHostsOriginValidator` and `AuthMiddlewareStack`.
 
@@ -471,9 +472,9 @@ the mentioned ids and the replied-to author's id, so each inbox socket can
 work out its own counts without loading the room. None of these reach the
 client.
 
-**`room_added`**, **`room_changed`**, **`room_removed`**, **`room_refresh`**:
-keep the room list live. All four are sent only after the database change
-commits, and none if it rolls back.
+**`room_added`**, **`room_changed`**, **`room_removed`**, **`room_refresh`**,
+**`rooms_muted`**: keep the room list live. All five are sent only after the
+database change commits, and none if it rolls back.
 
 | Frame | Sent to | When |
 | --- | --- | --- |
@@ -481,6 +482,7 @@ commits, and none if it rolls back.
 | `room_changed` | Members at commit time, except people just added | A group is renamed, or people are added, removed or leave |
 | `room_removed` | People who lose a room | They're removed or leave (their other tabs), or the group is deleted |
 | `room_refresh` | Current members who can see the message | A message is edited or deleted |
+| `rooms_muted` | The person who muted or unmuted (all their tabs) | The Details "Mute notifications" toggle, or Settings "Unmute selected" |
 
 `room_added` carries that person's own view of the room (a direct chat is
 titled with the other person's name):
@@ -491,7 +493,8 @@ titled with the other person's name):
   "room": {
     "id": "<room uuid>", "title": "Launch prep", "initials": "LP", "type": "group",
     "member_count": 3, "last_content": "", "last_at": null, "last_is_mine": false,
-    "unread": 0, "mentions": 0, "other_username": "", "member_usernames": ["arjun", "maya", "sam"]
+    "unread": 0, "mentions": 0, "muted": false, "other_username": "",
+    "member_usernames": ["arjun", "maya", "sam"]
   }
 }
 ```
@@ -500,6 +503,12 @@ titled with the other person's name):
 mention you or reply to one of your messages that you can still see; it is
 always `0` for direct chats. Both stop at 100 (the page shows "99+"). There is
 no separate read state: opening or reading the room clears both.
+
+`muted` is `true` when you muted the chat. `unread` is still the real count:
+the page hides it, dims the row, adds a bell-off icon and leaves the chat out
+of the tab title except for its "@" count. Every room object has `muted`
+(the page, `room_added`, the summary endpoints); `room_changed` doesn't,
+since it is the same for every member.
 
 `room_changed` is one partial room object, the same for every member, and is
 only sent for groups. It has only these keys; the page applies them and never
@@ -532,8 +541,138 @@ last message was deleted). The page refetches that row from
 {"type": "room_refresh", "room": "<room uuid>"}
 ```
 
+`rooms_muted` says you muted (`"muted": true`) or unmuted (`false`) these
+rooms. It is one frame however many rooms changed (Settings can unmute up to
+500 at once), and only rooms whose state really changed are listed. The page
+updates those rows without fetching them, and keeps an open Details panel's
+toggle in step. Nobody else is told: other members' lists don't change.
+
+```json
+{"type": "rooms_muted", "rooms": ["<room uuid>", "<room uuid>"], "muted": false}
+```
+
+**`notify`**: a browser notification for you, built by the server
+(`chat/notifications.py`). The server has already applied your settings,
+mutes, what you can see and the rate limits; the page decides only whether
+this tab shows it (see [Notifications in the browser](#notifications-in-the-browser)).
+
+```json
+{
+  "type": "notify",
+  "kind": "mention",
+  "room": "<room uuid>",
+  "message": "<message uuid>",
+  "tag": "room:<room uuid>",
+  "title": "Maya Rao mentioned you in Ops",
+  "body": "@lee can you check the deploy?",
+  "url": "/chat/?room=<room uuid>",
+  "nid": "5f0c2a9e4b7d41c8a3e6f1b2d9c07e54",
+  "silent": false
+}
+```
+
+| Key | Value |
+| --- | --- |
+| `nid` | A unique id (hex) for this notification. Tabs elect the one that shows it by `nid`, so two notifications with the same tag (two reactions to one message, say) are both shown |
+| `silent` | `true` when the sender is over the per-sender limit (below): the page updates the notification with the same tag without a sound or alert (`silent: true`, `renotify: false`). Otherwise `false` |
+| `kind` | `direct`, `mention`, `reply` or `reaction` |
+| `room` | The room's UUID |
+| `message` | The message's UUID, as a string: the new message, or the message that got the reaction |
+| `tag` | `room:<room uuid>` for messages, so a newer one replaces the older; `reaction:<message uuid>` for reactions |
+| `title` | Who and where (below) |
+| `body` | The message text, or a fixed phrase when **Show message text** is off |
+| `url` | `/chat/?room=<room uuid>`. The page builds its own link from `room` and doesn't use this |
+
+Who gets one:
+
+| Kind | Sent to | Setting |
+| --- | --- | --- |
+| `direct` | The other member of a direct chat, for every message, unless they muted it | Direct messages |
+| `mention` | Group members the message mentions | Mentions |
+| `reply` | In a group, the author of the message it replies to, if they can still see that message | Replies |
+| `reaction` | The author of the message, when someone else adds a reaction, if they are still a member who can see the message and haven't muted the chat | Reactions to your messages |
+
+- Never for your own messages or reactions, and never for edits: mentions
+  added by an edit don't notify. Removing a reaction doesn't notify.
+- A muted group still notifies for mentions and replies ("@" gets through).
+  A muted direct chat never notifies, and a muted chat never notifies for
+  reactions.
+- A reply that also mentions you is `mention`. If Mentions is off and
+  Replies is on, it comes as `reply`; nothing comes only when both are off.
+
+Titles and bodies (the sender's name is the full name, or the username):
+
+| Kind | `title` (direct chat) | `title` (group) | `body`, text on | `body`, text off |
+| --- | --- | --- | --- | --- |
+| `direct` | `Maya Rao` | | The message | `Sent a message` |
+| `mention` | | `Maya Rao mentioned you in Ops` | The message | `Mentioned you` |
+| `reply` | | `Maya Rao replied to you in Ops` | The message | `Replied to you` |
+| `reaction` | `Maya Rao` | `Maya Rao in Ops` | `Reacted 👍: <your message>` | `Reacted 👍 to your message` |
+
+The message text is put on one line (every run of whitespace becomes one
+space) and cut to 100 characters (code points), with "…" when it was cut.
+`title` and `body` are plain text; the page passes them to the browser's
+`Notification`, never as HTML. With **Show message text** off, no message
+text is in the frame. (The `room_activity` frame still carries the message
+for the room list preview; the setting is about what the operating system
+shows.)
+
+Rate limits. The frames that update the room list and its counts always
+come.
+
+| Limit | Key | Past the limit |
+| --- | --- | --- |
+| 3 per 60 seconds from any one sender | Recipient and sender, checked first | Still sent, with `"silent": true`, so a fast conversation keeps the notification's text current without alerting each time |
+| 10 per 60 seconds in all | Recipient | Dropped |
+| 1 per 5 minutes for the same reaction | Reactor, message and emoji, so turning an emoji on and off doesn't notify each time | Dropped |
+
+The counts live in the Django cache (`core/ratelimit.py`), so every process
+sharing the cache uses the same count. Use Redis for that in production (see
+[setup.md](./setup.md#notifications)).
+
 After a `room_added` frame the page sends a `ping`, so the next
 `presence_snapshot` includes the new room's members.
+
+### Notifications in the browser
+
+Only the chat page opens the inbox socket, so notifications come only while
+Relay's chat page is open in a tab. `chat/js/notifications.js` shows a
+`notify` frame only when all of these hold:
+
+- the browser supports notifications (`Notification` exists and can be
+  constructed; phones say no) and the page is a secure context (HTTPS, or
+  localhost),
+- permission is `granted` and notifications are on for this device
+  (`localStorage` key `relay.notify.device` is `on`, set in
+  Settings → Notifications),
+- this tab is hidden and no other Relay tab is visible or was in the last
+  2 seconds, and
+- this tab wins the election among the hidden tabs, so only one alerts.
+
+Tabs talk over the `relay-visibility` BroadcastChannel
+(`core/js/tabs.js`, on every signed-in page):
+
+| Message | Meaning |
+| --- | --- |
+| `{"type": "hello", "id": …}` | A new tab; visible tabs answer `visible` |
+| `{"type": "visible", "id": …}` | This tab became visible |
+| `{"type": "hidden", "id": …}`, `{"type": "gone", "id": …}` | This tab was hidden, or closed (`pagehide`) |
+| `{"type": "claim", "key": …, "at": …, "id": …}` | Election without Web Locks (below) |
+| `{"type": "read", "room": "<uuid>"}` | This tab opened or showed the room: close its notifications |
+| `{"type": "deleted", "message": "<uuid>"}` | A message was deleted: close its notifications |
+
+The election uses the Web Lock `relay-notify:<nid>`: the first tab
+to take it shows the notification and holds it for 5 seconds. Without Web
+Locks, tabs post claims for 150 ms and the most recently visible one wins.
+
+The notification uses the frame's `tag` with `renotify: true` and the
+system's default sound, or `silent: true` and `renotify: false` when the
+frame is `silent`. Clicking it focuses the window, closes it and opens
+`/chat/?room=<uuid>` in the same tab, unless that room is already open.
+Opening a room, or the tab becoming visible with a room open, closes that
+room's notifications (messages and reactions) in every tab. A deleted
+message in the open room closes its reaction notification and its room
+notification if that one was about it.
 
 ### When the open room goes away
 

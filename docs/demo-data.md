@@ -38,10 +38,10 @@ volume, and the next `up` seeds a fresh copy.
 
 | Username | Name | Theme saved on the account | Good for testing |
 | --- | --- | --- | --- |
-| `maya` | Maya Rao | Default (Graphite + Coral, system, compact) | **Start here.** In every group plus two direct chats, with unread messages in Design team (5, two of them "@"), Ops (6, one "@") and her chat with Anika (1) |
-| `arjun` | Arjun Kumar | Slate + Electric, dark | Second window next to Maya: live messages, typing, presence; dark mode |
+| `maya` | Maya Rao | Default (Graphite + Coral, system, compact) | **Start here.** In every group plus two direct chats, with unread messages in Design team (5, two of them "@"), Ops (6, one "@") and her chat with Anika (1). She has **muted Ops** |
+| `arjun` | Arjun Kumar | Slate + Electric, dark | Second window next to Maya: live messages, typing, presence; dark mode. His direct chat with Lee is **muted** |
 | `anika` | Anika Shah | Plum + Rose, light, comfortable | Comfortable density; the edited message is hers |
-| `lee` | Lee Chen | Midnight + Saffron, system | Theme following the operating system |
+| `lee` | Lee Chen | Midnight + Saffron, system | Theme following the operating system; **Show message text** is off in Settings → Notifications |
 | `sofia` | Sofia Martins | Moss + Tangerine, dark, comfortable | Ops and Book club member; direct chat with Priya |
 | `omar` | Omar Haddad | Paper + Red, light | The light Paper palette |
 | `priya` | Priya Nair | Default | Has cleared older Book club history, so she sees only the recent messages; Book club shows 2 unread and an "@" for the mention she can see |
@@ -69,8 +69,10 @@ with `python manage.py createsuperuser` if you need `/admin/`.
 1. **Live chat**: sign in as `maya` in one browser and `arjun` in a private
    window. Open Design team in both and type: you'll see "… is typing…", the
    message appear instantly and Online in the Maya ↔ Arjun header.
-2. **Unread**: as `maya`, the tab title reads "(12) Chats · Relay": Design
-   team 5, Ops 6, Maya ↔ Anika 1. Open Ops and the badge and count clear.
+2. **Unread**: as `maya`, the tab title reads "(7) Chats · Relay": Design
+   team 5 and Maya ↔ Anika 1, plus Ops's one "@" (she muted Ops, so its 6
+   unread don't count and its badge is hidden). Open Design team and its
+   badge and count clear.
 3. **Infinite scroll**: open Design team and scroll to the top until "Start of
    the conversation".
 4. **Edit and delete**: as `maya`, press ↑ in an empty composer to edit your
@@ -103,6 +105,24 @@ with `python manage.py createsuperuser` if you need `/admin/`.
     and Enter. As `priya`, Book club shows an "@" for sofia's
     "@Priya same, it made me cry"; the mention before her clear point never
     shows.
+
+12. **Mute and notifications**: as `maya`, Ops is dimmed with a bell-off
+    icon and keeps its "@". Unmute it in Settings → Notifications and the
+    title goes to "(12)"; mute it again from Ops → Details (ⓘ) → "Mute
+    notifications". To see a notification, sign in as `arjun` in a second
+    browser, open Settings → Notifications → Turn on, open the chat page and
+    switch to another tab; then, as `maya`, send arjun a direct message or
+    mention `@arjun` in Design team. Arjun's chat with Lee is muted, so
+    messages there don't notify him. As `lee`, notifications say "Sent a
+    message" or "Mentioned you" without the text.
+
+### Seeded mutes and settings
+
+| Who | What | What it shows |
+| --- | --- | --- |
+| `maya` | Ops muted (10 hours ago) | A muted group: 6 unread kept but hidden, the "@" still shows and counts towards the title |
+| `arjun` | Arjun ↔ Lee muted (a day ago) | A muted direct chat, which never notifies |
+| `lee` | `notify_show_text` off | Generic notification bodies |
 
 ### Seeded replies
 
@@ -141,7 +161,8 @@ Six `Mention` rows in all.
 ## Changing the data
 
 The dataset lives in `core/demo_data.py` (users, rooms, scripted messages,
-edits, deletes, reactions, read state, cleared history); the loader is
+edits, deletes, reactions, read state, cleared history, mutes and
+notification settings); the loader is
 `core/management/commands/seed_demo.py`. Times are relative to when you seed,
 so "Today" and "Yesterday" always look right.
 
@@ -163,6 +184,10 @@ text doesn't match exactly one text message in the room that isn't
 deleted, or if someone listed can't see the message. Reactions are seeded
 before cleared history is applied, 20 seconds apart, starting 20 seconds
 after the message.
+
+`MUTED` lines are `(username, room, minutes before now when muted)`, and
+`NOTIFY` maps a username to the `Preference` notification fields that differ
+from the defaults.
 
 If you change the data, update
 this page; `core/tests.py` checks the unread counts, the seeded mentions and

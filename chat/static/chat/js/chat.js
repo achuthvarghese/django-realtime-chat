@@ -666,8 +666,12 @@
     function updateMessage(data) {
         const index = messages.findIndex((m) => m.id === data.id);
         if (index === -1) return;
-        if (data.deleted) dropToggles(data.id);
-        else data = { ...data, reactions: messages[index].reactions };
+        if (data.deleted) {
+            dropToggles(data.id);
+            document.dispatchEvent(new CustomEvent("relay:message-deleted", { detail: { room: roomId, message: data.id } }));
+        } else {
+            data = { ...data, reactions: messages[index].reactions };
+        }
         messages[index] = data;
         const row = rowFor(data.id);
         if (!row) return;
