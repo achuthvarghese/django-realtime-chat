@@ -7,9 +7,10 @@ from django.db.models import Exists, OuterRef, Q
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
 
-from chat import groups, presence
+from chat import groups, presence, services
 from chat.models import Message
 from chat.presenters import (
     display_name,
@@ -254,7 +255,9 @@ def room_details(request, room_id):
             }
         )
     members.sort(key=lambda m: (not m["is_me"], not m["is_admin"], m["name"].lower()))
-    summary = next(r for r in rooms_for(request.user) if r["id"] == str(room.id))
+    summary = room_summary(request.user, room.id)
+    if summary is None:
+        raise Http404  # removed between the two queries
     context = {
         "room": room,
         "summary": summary,
@@ -264,8 +267,43 @@ def room_details(request, room_id):
         "admin_count": sum(1 for m in memberships if m.is_admin),
         "created_by": display_name(room.created_by) if room.created_by else None,
         "max_group_name": MAX_GROUP_NAME,
+        "muted": summary["muted"],
     }
     return render(request, "chat/partials/details.html", context)
+
+
+def _wants_json(request):
+    return "application/json" in request.headers.get("Accept", "")
+
+
+def _safe_next(request):
+    next_url = request.POST.get("next")
+    if next_url and url_has_allowed_host_and_scheme(
+        next_url,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return next_url
+    return None
+
+
+@login_required
+@require_POST
+def mute(request, room_id):
+    """Mute (muted=1) or unmute (muted=0) a chat for the viewer. JSON for
+    scripts; otherwise a redirect back to the chat (or a safe `next`)."""
+    room = _member_room(request, room_id)
+    value = request.POST.get("muted")
+    if value not in ("0", "1"):
+        if _wants_json(request):
+            return JsonResponse({"ok": False, "error": "Invalid value"}, status=400)
+        return redirect(_safe_next(request) or room_url(room))
+    muted = value == "1"
+    services.set_muted(request.user, room, muted)
+    if _wants_json(request):
+        return JsonResponse({"ok": True, "muted": muted})
+    messages.success(request, "Chat muted." if muted else "Chat unmuted.")
+    return redirect(_safe_next(request) or room_url(room))
 
 
 def _group_response(

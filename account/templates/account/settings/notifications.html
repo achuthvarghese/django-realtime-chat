@@ -1,0 +1,54 @@
+{% extends "account/settings/base.html" %}
+{% block heading %}Notifications{% endblock %}
+{% block section %}
+<section class="card settings__section" aria-labelledby="notify-device-label">
+    <h2 class="section-label" id="notify-device-label">This device</h2>
+    <p class="muted">Desktop notifications appear while Relay is open in a background tab. Turning them on asks your browser for permission.</p>
+    <div class="settings__device" data-notify-device data-device-state="nojs">
+        <p class="muted" data-notify-device-text>Needs JavaScript</p>
+    </div>
+</section>
+
+<section class="card settings__section" aria-labelledby="notify-events-label">
+    <h2 class="section-label" id="notify-events-label">Notify me about</h2>
+    <p class="muted">These follow your account to every device.</p>
+    <form method="post" action="{% url 'account:notifications' %}" class="settings__form" data-notify-form>
+        {% csrf_token %}
+        <fieldset class="settings__checks">
+            <legend class="visually-hidden">Events</legend>
+            <label class="check"><input type="checkbox" name="notify_direct" value="on"{% if pref.notify_direct %} checked{% endif %}> Direct messages</label>
+            <label class="check"><input type="checkbox" name="notify_mentions" value="on"{% if pref.notify_mentions %} checked{% endif %}> Mentions</label>
+            <label class="check"><input type="checkbox" name="notify_replies" value="on"{% if pref.notify_replies %} checked{% endif %}> Replies</label>
+            <label class="check"><input type="checkbox" name="notify_reactions" value="on"{% if pref.notify_reactions %} checked{% endif %}> Reactions to your messages</label>
+        </fieldset>
+        <label class="check"><input type="checkbox" name="notify_show_text" value="on"{% if pref.notify_show_text %} checked{% endif %}> Show message text</label>
+        <p class="field__hint">When off, notifications say only who wrote and never include what they said.</p>
+        <p class="field__hint" role="status" data-notify-status></p>
+        <noscript><div><button class="btn btn--primary" type="submit">Save notifications</button></div></noscript>
+    </form>
+</section>
+
+<section class="card settings__section" aria-labelledby="muted-label">
+    <h2 class="section-label" id="muted-label">Muted chats</h2>
+    <p class="muted">Muted chats still show "@" for mentions and replies to you, and only those notify.</p>
+    <form method="post" action="{% url 'account:unmute' %}" class="settings__form" data-unmute-form>
+        {% csrf_token %}
+        <p class="muted" data-unmute-empty{% if muted_rooms %} hidden{% endif %}>No muted chats.</p>
+        {% if muted_rooms %}
+        <ul class="settings__muted" data-unmute-list>
+            {% for r in muted_rooms %}
+            <li data-room-id="{{ r.id }}">
+                <label class="check">
+                    <input type="checkbox" name="rooms" value="{{ r.id }}">
+                    <span class="avatar{% if r.is_group %} room-link__avatar--group{% endif %}" aria-hidden="true">{{ r.initials }}</span>
+                    <span>{{ r.title }}</span>
+                    <span class="muted">Muted <time datetime="{{ r.muted_at|date:'c' }}">{{ r.muted_at|date:"j M Y" }}</time></span>
+                </label>
+            </li>
+            {% endfor %}
+        </ul>
+        <div><button class="btn btn--ghost" type="submit" data-unmute-submit>Unmute selected</button></div>
+        {% endif %}
+    </form>
+</section>
+{% endblock %}

@@ -214,3 +214,15 @@ class AppearanceForm(forms.Form):
 
     def changes(self):
         return {k: v for k, v in self.cleaned_data.items() if v}
+
+
+class NotificationsForm(forms.Form):
+    """The notification events. A box left unchecked turns its event off."""
+
+    notify_direct = forms.BooleanField(required=False, label="Direct messages")
+    notify_mentions = forms.BooleanField(required=False, label="Mentions")
+    notify_replies = forms.BooleanField(required=False, label="Replies")
+    notify_reactions = forms.BooleanField(
+        required=False, label="Reactions to your messages"
+    )
+    notify_show_text = forms.BooleanField(required=False, label="Show message text")

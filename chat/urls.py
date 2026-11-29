@@ -3,6 +3,7 @@ from django.urls import path
 from chat.views import (
     chat,
     group_action,
+    mute,
     people,
     room_details,
     room_history,
@@ -20,6 +21,7 @@ urlpatterns = [
     path("chat/rooms/summaries/", room_summaries_view, name="summaries"),
     path("chat/rooms/<uuid:room_id>/messages/", room_history, name="history"),
     path("chat/rooms/<uuid:room_id>/details/", room_details, name="details"),
+    path("chat/rooms/<uuid:room_id>/mute/", mute, name="mute"),
     path("chat/rooms/<uuid:room_id>/summary/", room_summary_view, name="summary"),
     path(
         "chat/rooms/<uuid:room_id>/group/<slug:action>/",

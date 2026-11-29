@@ -215,7 +215,12 @@ class TestSettings:
 
     @pytest.mark.parametrize(
         "name",
-        ["account:settings_profile", "account:appearance", "account:settings_password"],
+        [
+            "account:settings_profile",
+            "account:appearance",
+            "account:notifications",
+            "account:settings_password",
+        ],
     )
     def test_each_section_renders_with_nav(self, client, user, name):
         client.force_login(user)
@@ -223,6 +228,7 @@ class TestSettings:
         for url in (
             "/account/settings/profile/",
             "/account/settings/appearance/",
+            "/account/settings/notifications/",
             "/account/settings/password/",
         ):
             assert f'href="{url}"' in html
