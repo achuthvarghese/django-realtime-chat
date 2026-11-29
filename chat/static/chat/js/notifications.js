@@ -70,10 +70,12 @@
         if (document.visibilityState === "visible" && openRoom) closeRoom(openRoom);
     });
 
+    // Cheap checks first; the support check may probe the constructor.
     const allowed = () =>
         window.isSecureContext &&
-        tabs.notificationsSupported() &&
+        "Notification" in window &&
         Notification.permission === "granted" &&
+        tabs.notificationsSupported() &&
         deviceOn() &&
         document.visibilityState === "hidden" &&
         !tabs.otherTabVisible();
@@ -82,7 +84,11 @@
         if (!frame || typeof frame.room !== "string" || typeof frame.tag !== "string") return;
         if (!allowed()) return;
         const message = String(frame.message ?? "");
-        if (!(await tabs.elect(`${frame.tag}:${message}`))) return;
+        // nid is unique per frame. Without it every tab must still build the
+        // same key: tag, message and text (a second reaction on the same
+        // message has different text, so it isn't mistaken for the first).
+        const key = typeof frame.nid === "string" && frame.nid ? frame.nid : `${frame.tag}:${message}:${String(frame.body || "")}`;
+        if (!(await tabs.elect(key))) return;
         if (!allowed()) return; // the tab may have become visible meanwhile
         const roomId = frame.room;
         let notification;
@@ -90,7 +96,9 @@
             notification = new Notification(String(frame.title || "Relay"), {
                 body: String(frame.body || ""),
                 tag: frame.tag,
-                renotify: true,
+                // Over the sender's cap: update the text without alerting.
+                silent: frame.silent === true,
+                renotify: frame.silent !== true,
             });
         } catch (error) {
             // Mobile Chrome: "Illegal constructor". Settings then says
