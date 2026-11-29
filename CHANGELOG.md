@@ -3,6 +3,25 @@
 Changes are grouped by rework phase. Each phase lands as its own pull request
 into `master`.
 
+## v1.0.0 (2026-11-29)
+
+The first release of Relay, a real-time chat app you can run on your own
+server. It includes everything up to Phase 11a below.
+
+### Highlights
+- Direct chats and groups with admins, live updates, presence, typing and
+  unread counts.
+- Replies, reactions, `@mentions`, editing, deleting and clearing history.
+- Mute and desktop notifications.
+- Settings: profile, appearance (palettes, light/dark, density),
+  notifications and password.
+- Production ready: Docker image on GHCR, health check, rate limits, HTTPS
+  headers and CSP, SQLite (WAL) or Postgres, backups, and a deploy guide
+  ([deploy.md](./docs/deploy.md)).
+
+### Not yet
+- Password reset (planned with recovery codes or an authenticator app).
+
 ## Phase 11a: production release
 
 Relay can run on a server of your own: a production Docker image and compose
