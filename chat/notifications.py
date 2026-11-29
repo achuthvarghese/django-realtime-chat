@@ -23,10 +23,12 @@ Never for your own messages or reactions, and never for edits (mentions
 added by an edit don't notify).
 
 Rate limits (the rest are dropped silently; the room list's counts still
-update): each person gets at most SENDER_LIMIT notifications per
-NOTIFY_WINDOW seconds from any one sender, and NOTIFY_LIMIT in all, so one
-noisy sender can't use up everyone else's share. The per-sender check comes
-first and a refusal there doesn't count against the total. A reactor
+update): each person gets at most NOTIFY_LIMIT alerting notifications per
+NOTIFY_WINDOW seconds. Past SENDER_LIMIT from any one sender in that window
+the frame is still sent, with `silent: true`, so the notification for that
+chat shows the latest text without alerting again; silent frames don't
+count against (or check) the overall limit, so one noisy sender can't use
+up everyone else's share. A reactor
 turning the same emoji on and off notifies at most once per REACT_WINDOW
 seconds for that message.
 
@@ -37,6 +39,7 @@ operating system shows.)
 """
 
 import logging
+import uuid
 
 from django.db import transaction
 
@@ -219,20 +222,29 @@ def for_reaction(message, reactor, emoji, room=None, audience=None):
     return [(author_pk, payload)]
 
 
-def _allowed(user_pk, sender_pk):
-    """Within the recipient's per-sender cap, then their overall limit."""
+def _mode(user_pk, sender_pk):
+    """How to send one notification: "alert", "silent" (over this sender's
+    cap: the client updates its notification for the tag without alerting,
+    so a fast conversation doesn't leave old text showing) or None (over
+    the recipient's overall limit: dropped). Silent frames neither check
+    nor use the overall budget."""
     if not ratelimit.hit(f"notify:{user_pk}:{sender_pk}", SENDER_LIMIT, NOTIFY_WINDOW):
-        return False
-    return ratelimit.hit(f"notify:{user_pk}", NOTIFY_LIMIT, NOTIFY_WINDOW)
+        return "silent"
+    if not ratelimit.hit(f"notify:{user_pk}", NOTIFY_LIMIT, NOTIFY_WINDOW):
+        return None
+    return "alert"
 
 
 def send(notifications, sender_pk):
     """Send each (user pk, payload) from `sender_pk` to that user's inbox
-    sockets, within their rate limits. A failed send is logged and
-    skipped."""
+    sockets, within their rate limits. Each frame gets a fresh `nid` (the
+    tabs use it to agree which one shows it) and `silent`. A failed send is
+    logged and skipped."""
     for user_pk, payload in notifications:
-        if not _allowed(user_pk, sender_pk):
+        mode = _mode(user_pk, sender_pk)
+        if mode is None:
             continue
+        payload = {**payload, "nid": uuid.uuid4().hex, "silent": mode == "silent"}
         try:
             realtime.send_to_inbox(user_pk, {"type": "inbox.notify", "data": payload})
         except Exception as error:

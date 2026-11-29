@@ -432,9 +432,50 @@ class TestRateLimit:
         with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
             for _ in range(10):
                 notifications.send([(arjun.pk, payload)], maya.pk)
-            assert sent.call_count == notifications.SENDER_LIMIT
             notifications.send([(arjun.pk, payload)], lee.pk)
-        assert sent.call_count == notifications.SENDER_LIMIT + 1
+        silent = [c.args[1]["data"]["silent"] for c in sent.call_args_list]
+        # Past the per-sender cap the frames still go, silently; the second
+        # sender still alerts.
+        assert silent == [False] * 3 + [True] * 7 + [False]
+
+    def test_fourth_dm_is_silent_and_nid_unique(self, maya, arjun):
+        from unittest import mock
+
+        payload = {"kind": "direct", "room": "r", "body": "x"}
+        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+            for _ in range(4):
+                notifications.send([(arjun.pk, payload)], maya.pk)
+        frames = [c.args[1]["data"] for c in sent.call_args_list]
+        assert [f["silent"] for f in frames] == [False, False, False, True]
+        assert frames[3]["body"] == "x"
+        nids = [f["nid"] for f in frames]
+        assert len(set(nids)) == 4
+        assert all(len(n) == 32 and int(n, 16) >= 0 for n in nids)
+        assert "nid" not in payload  # the caller's payload isn't changed
+
+    def test_silent_frames_dont_use_the_shared_budget(self, maya, arjun):
+        from unittest import mock
+
+        payload = {"kind": "direct", "room": "r"}
+        senders = make_users_pks(9)
+        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+            for _ in range(20):  # 3 alerts, 17 silent
+                notifications.send([(arjun.pk, payload)], maya.pk)
+            for sender in senders:  # 7 more alerts fit the 10; 2 dropped
+                notifications.send([(arjun.pk, payload)], sender)
+        frames = [c.args[1]["data"] for c in sent.call_args_list]
+        assert sum(not f["silent"] for f in frames) == 10
+        assert sum(f["silent"] for f in frames) == 17
+
+    def test_over_the_shared_cap_is_dropped_not_silent(self, maya, arjun):
+        from unittest import mock
+
+        payload = {"kind": "direct", "room": "r"}
+        senders = make_users_pks(11)
+        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+            for sender in senders:
+                notifications.send([(arjun.pk, payload)], sender)
+        assert sent.call_count == 10
 
     def test_refused_per_sender_doesnt_count_overall(self, maya, arjun):
         from django.core.cache import cache
@@ -531,10 +572,11 @@ class TestSocketPath:
             if frame["type"] == "room_activity":
                 activity.append(frame["unread"])
             elif frame["type"] == "notify":
-                notified.append(frame["body"])
+                notified.append((frame["body"], frame["silent"]))
         assert activity[-1] == 12
-        # One sender reaches a person at most SENDER_LIMIT times a minute.
-        assert notified == ["m0", "m1", "m2"]
+        # One sender alerts a person at most SENDER_LIMIT times a minute;
+        # later messages still update the notification, silently.
+        assert notified == [(f"m{i}", i >= 3) for i in range(12)]
         await socket.disconnect()
         await inbox.disconnect()
 
