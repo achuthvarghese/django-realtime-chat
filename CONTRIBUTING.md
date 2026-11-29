@@ -63,6 +63,8 @@ The style guide at `/styleguide/` (debug only) shows every component.
 | A model or migration | [docs/data-model.md](./docs/data-model.md) |
 | Tokens, components or the theme | [docs/design-system.md](./docs/design-system.md) |
 | Settings or environment variables | [docs/setup.md](./docs/setup.md) and `.env.example` |
+| Docker, compose, scripts, releases or the production stack | [docs/deploy.md](./docs/deploy.md) (a release heading in CHANGELOG, see its [release steps](./docs/deploy.md#5-release-a-version)) |
+| Migrations | Keep them backward-compatible for one release; see [docs/deploy.md](./docs/deploy.md#migrations-stay-backward-compatible-for-one-release) |
 | How the pieces fit together | [docs/architecture.md](./docs/architecture.md) |
 | Anything users will notice | [CHANGELOG.md](./CHANGELOG.md) |
 

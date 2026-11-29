@@ -32,6 +32,12 @@ SQLite database lives in the `sqlite-data` volume. On start the container runs
 migrations, then seeds the [demo data](./demo-data.md) once (debug only).
 `docker compose down -v` deletes the volume for a fresh start.
 
+`docker-compose.yml` builds `Dockerfile.dev`: Python 3.12 slim with the
+development requirements (`requirements-dev.txt`), the code copied in, and
+`runserver` as the command. The production image is `Dockerfile`, which
+installs only `requirements.txt` and runs Daphne. Use `docker-compose.prod.yml`
+for production, as described in [deploy.md](./deploy.md).
+
 ## Environment variables
 
 Settings read their values from the environment. A `.env` file in the project
@@ -45,16 +51,40 @@ root is loaded automatically; real environment variables take precedence.
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | empty | Comma-separated origins, e.g. `https://chat.example.com`. |
 | `DJANGO_DEBUG_TOOLBAR` | `true` | Set to `false` to hide the toolbar while debugging. |
 | `DJANGO_SECURE_COOKIES` | `true` | Secure session and CSRF cookies when not debugging. |
-| `REDIS_URL` | unset | Use the Redis channel layer instead of the in-memory one. |
+| `DJANGO_SECURE_SSL_REDIRECT` | `true` | When not debugging, redirect HTTP to HTTPS. `/healthz` is exempt. |
+| `DJANGO_SECURE_HSTS_SECONDS` | `3600` | HSTS lifetime when not debugging. Raise it to `31536000` once HTTPS works everywhere (see [deploy.md](./deploy.md#raise-hsts-later)). |
+| `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS` | `true` | Whether the HSTS header covers subdomains. |
+| `DJANGO_ADMIN_PATH` | `admin/` | URL prefix of the Django admin. Must end with `/`. |
+| `DJANGO_SESSION_COOKIE_AGE` | `1209600` (14 days) | Session lifetime in seconds. |
+| `DJANGO_CONN_MAX_AGE` | `60` | Seconds a Postgres connection is kept open. Used only with `DATABASE_URL`. |
+| `DATABASE_URL` | unset | A `postgres://` (or `postgresql://`) URL. Switches the database from SQLite to Postgres. |
+| `RELAY_VERSION` | `dev` | The release label shown in Settings and `/healthz`. The production image sets it. |
+| `RELAY_TRUST_CLOUDFLARE` | `false` | Use the `CF-Connecting-IP` header as the client address, for rate limits. Turn on only behind Cloudflare. |
+| `REDIS_URL` | unset | Use the Redis channel layer and cache instead of the in-memory ones. |
 | `DJANGO_SEED_DEMO` | `true` | Set to `false` to stop `seed_demo --if-debug` from loading [demo data](./demo-data.md) |
 | `SQLITE_PATH` | `./db.sqlite3` | Location of the SQLite database file. |
+
+The production variables that Compose reads from `.env` (`RELAY_IMAGE_OWNER`,
+`REDIS_PASSWORD`, `POSTGRES_*`, `COMPOSE_PROFILES`, `BACKUP_DIR`,
+`BACKUP_KEEP_DAYS`) are listed, with examples, in
+[`.env.example`](../.env.example) and [deploy.md](./deploy.md#3-create-the-env-file).
 
 ## Production notes
 
 - Set `DJANGO_SECRET_KEY`, `DJANGO_ALLOWED_HOSTS` and `DJANGO_CSRF_TRUSTED_ORIGINS`.
-- Run `python manage.py collectstatic`; files go to `staticfiles/`. Serve them
-  with your web server or a CDN.
+- Run `python manage.py collectstatic`; files go to `staticfiles/`. When
+  debug is off and `whitenoise` is installed, WhiteNoise serves them from the
+  app, with hashed, compressed file names. The production image runs
+  `collectstatic` at build time, so no separate static server is needed.
 - Run the app with Daphne: `daphne -b 0.0.0.0 -p 8000 realtime_chat.asgi:application`.
+  The production image does this as its command. For the full production
+  setup (Cloudflare Tunnel, releases, backups), see [deploy.md](./deploy.md).
+- Relay's system checks run with every `manage.py check`, and `check --deploy`
+  includes them. They report an error when `ALLOWED_HOSTS` is `*` (`relay.E001`)
+  or empty (`relay.E002`), and a warning when `DJANGO_CSRF_TRUSTED_ORIGINS` is
+  empty (`relay.W001`). They are skipped in debug mode.
+- Logs go to standard output at `WARNING` and above; `django.request` logs
+  at `ERROR`.
 - Use `REDIS_URL` whenever more than one process serves WebSockets; the
   in-memory layer cannot pass messages between processes. Presence, typing
   and unread updates depend on it in the same way.
@@ -69,12 +99,24 @@ root is loaded automatically; real environment variables take precedence.
 - The notification rate limits (see [Notifications](#notifications)) use the
   same cache, so they need Redis to be shared across processes in the same
   way.
-- SQLite waits up to 20 seconds for a write lock and starts transactions in
-  `IMMEDIATE` mode (`OPTIONS = {"timeout": 20, "transaction_mode":
+- SQLite waits up to 5 seconds for a write lock and starts transactions in
+  `IMMEDIATE` mode (`OPTIONS = {"timeout": 5, "transaction_mode":
   "IMMEDIATE"}` in `settings.py`), instead of failing with "database is
-  locked" when sockets and requests write together. If marking a room read still hits a
-  locked database, the server logs a warning and keeps the socket open; a
-  reaction that hits one gets a `503` "Try again" error instead.
+  locked" when sockets and requests write together. It also runs in WAL mode
+  with `synchronous=NORMAL` (`init_command`), so readers and the writer don't
+  block each other. A power cut can lose the last commits but can't corrupt
+  the file. If marking a room read still hits a locked database, the server
+  logs a warning and keeps the socket open; a reaction that hits one gets a
+  `503` "Try again" error instead.
+- Set `DATABASE_URL` to use PostgreSQL instead of SQLite. Only the database
+  setting changes, and CI runs the test suite on both databases. See
+  [deploy.md](./deploy.md#postgres-optional).
+- Redis socket timeout is 10 seconds (the `REDIS_SOCKET_TIMEOUT` setting) for both the
+  channel layer and the cache. redis-py 8 uses 5 seconds by default, the same
+  as the blocking pop that `channels_redis` waits on, so an idle socket could
+  get a `TimeoutError`. The timeout must stay above that wait.
+- Sign-in and sign-up are rate limited per address and per name. See
+  [Rate limits](#rate-limits).
 
 ## Notifications
 
@@ -88,6 +130,21 @@ sender, one per reaction every 5 minutes) are counted in the Django cache by
 `core/ratelimit.py`. Set `REDIS_URL` when you run more than one process, so
 every process shares the counts; with the per-process `LocMemCache` each
 process counts on its own.
+
+## Rate limits
+
+Every limit uses the Django cache, so set `REDIS_URL` when you run more than
+one process. Each limit is a sliding window; the details are in
+[architecture.md](./architecture.md#rate-limits).
+
+| Limit | Per | Result when exceeded |
+| --- | --- | --- |
+| Failed sign-ins: 5 in 15 minutes | Username, and client address | Sign-in refused with the usual "Please check your credentials." even for the right password |
+| Sign-up attempts: 10 in an hour | Client address | Form shows "Too many attempts. Please try again later." with HTTP `429` |
+| Write frames (`save_message`, `edit_message`, `delete_message`, `clear_room`): 20 in 10 seconds | User, across all sockets | Error frame `429` "Slow down". A socket that keeps sending is closed with `4429` |
+
+The client address is `REMOTE_ADDR`, or the `CF-Connecting-IP` header when
+`RELAY_TRUST_CLOUDFLARE=true`. `X-Forwarded-For` is never used.
 
 ## Upgrading
 

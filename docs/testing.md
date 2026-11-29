@@ -8,8 +8,22 @@ pytest
 ```
 
 Tests run with `realtime_chat.settings_test`, which fills in a test secret key,
-turns debug off, forces the in-memory channel layer and uses a fast password
-hasher. No `.env` or Redis is needed.
+turns debug off, turns off the HTTPS redirect, forces the in-memory channel
+layer, skips WhiteNoise and uses a fast password hasher. No `.env` or Redis is
+needed. `conftest.py` clears the Django cache before and after every test,
+since the rate limits live there.
+
+Two switches run the same suite against other services:
+
+| Variable | Effect |
+| --- | --- |
+| `DATABASE_URL=postgres://…` | Runs every test on PostgreSQL. SQLite-only tests (`TestBusyDatabase`) skip |
+| `RELAY_TEST_REDIS_URL=redis://…` | Runs the Redis channel-layer test. The test settings drop `REDIS_URL`, so this variable is separate |
+
+```sh
+DATABASE_URL=postgres://relay:relay-test@localhost:5432/relay pytest
+RELAY_TEST_REDIS_URL=redis://localhost:6379/0 pytest
+```
 
 ## Layout
 
@@ -17,9 +31,24 @@ hasher. No `.env` or Redis is needed.
 | --- | --- |
 | `account/tests.py` | Login, signup, logout, `next` redirects, validation, the auth screens, settings sections, saved appearance, username rules and the rename migration, case-insensitive sign-in, account menu |
 | `core/tests.py` | Theme options, palette keys in sync across Python/CSS/JS, base template, error pages, home page, demo data seeding (including the seeded reactions, mentions and "@" counts, and the seeded mutes and notification settings with Maya's tab title sum of 7) |
+| `core/test_production.py` | The health check, the version label, client addresses, the sign-in, sign-up and socket write limits, production settings, the deployment checks and the Redis timeout, listed below |
 | `chat/test_mute.py` | Mute and Settings → Notifications, listed below |
 | `chat/test_notifications.py` | Browser notifications, listed below |
 | `chat/tests.py` | Chat view access, room list order and previews, history limit, initials, WebSocket auth, membership, message handling, broadcast shape, people search, direct and group creation, history paging, edit and delete, unread counts, presence, typing, the inbox socket, the chat page query budget, group rules and actions, removal over sockets, the group admin migration, room summaries, live room-list frames (added, renamed, removed, left, deleted), the live-room fixes, replies, reactions and mentions listed below |
+
+`core/test_production.py` (deployment and limits):
+
+| Class | Covers |
+| --- | --- |
+| `TestHealthz` | `/healthz` works without login and gives the version; `503` when the database or Redis is down |
+| `TestVersionLabel` | The Settings footer shows the release |
+| `TestClientIp` | `REMOTE_ADDR` by default; `CF-Connecting-IP` only when trusted; a malformed header falls back; `X-Forwarded-For` is never used |
+| `TestLoginThrottle` | Five failures lock a name and an address for 15 minutes, with the usual message; other names and addresses are unaffected; successful sign-ins don't count; the window expires |
+| `TestSignupThrottle` | The eleventh attempt from one address in an hour is refused with `429`; another address is unaffected |
+| `TestSocketWriteThrottle` | A flood gets `429` "Slow down" and then the socket closes with `4429`; other frames aren't throttled |
+| `TestProductionSettings` | Defaults and environment overrides for HSTS, the HTTPS redirect, cookies and the session age; debug has no hardening; SQLite uses WAL; `DATABASE_URL` switches to Postgres and must be a postgres URL; the Redis socket timeout is above the blocking pop |
+| `TestSystemChecks` | `relay.E001` for `*` in `ALLOWED_HOSTS`; `relay.W001` for empty `CSRF_TRUSTED_ORIGINS`; nothing in debug |
+| `TestRedisChannelLayerIdle` | An idle `receive` doesn't time out (regression for the 5-second blocking pop). Skipped unless `RELAY_TEST_REDIS_URL` is set |
 
 New in `chat/tests.py` for the live-room fixes:
 
@@ -128,11 +157,42 @@ black .
 isort .
 ```
 
+## Browser smoke test
+
+`e2e/smoke.py` signs in as one demo user, sends a message and checks that a
+second demo user receives it live. It needs Playwright and a running server
+with demo data, and pytest doesn't collect it:
+
+```sh
+pip install -r requirements-dev.txt -r e2e/requirements.txt
+playwright install chromium
+DJANGO_DEBUG=true REDIS_URL=redis://localhost:6379/0 python manage.py seed_demo
+DJANGO_DEBUG=true REDIS_URL=redis://localhost:6379/0 python manage.py runserver 127.0.0.1:8000 --noreload
+BASE_URL=http://127.0.0.1:8000 python e2e/smoke.py
+```
+
+On failure the script saves `e2e-failure-*.png` in the working directory
+(git-ignored). The `e2e_smoke` job runs the same steps against Redis.
+
 ## Continuous integration
 
-`.github/workflows/python_code_checks.yml` runs on pushes and pull requests to
-`master` and `dev`:
+`.github/workflows/python_code_checks.yml` runs on pushes to `master` and
+`dev`, on pull requests, and when `release.yml` calls it before an image is
+built:
 
-- **check_format_and_imports** (required on `master`): `black --check` and `isort --check`
-- **test**: on Python 3.12 and 3.13, checks for missing migrations, runs
-  `manage.py check`, then `pytest`
+- **check_format_and_imports** (required on `master`): `black --check` and
+  `isort --check`. The linters are black 26.x and isort 5.13 to 8.x.
+- **test**: on Python 3.12 and 3.13, with a Redis service (sets
+  `RELAY_TEST_REDIS_URL`). It checks for missing migrations, runs
+  `manage.py check --settings=realtime_chat.settings_test`, then `pytest`.
+- **test_postgres**: the same migrations check and suite on PostgreSQL 17,
+  with `DATABASE_URL` set. Runs on Python 3.12.
+- **pip_audit**: `pip-audit` on `requirements.txt`, which must be clean. The
+  dev requirements are reported but don't fail the build.
+- **e2e_smoke**: the [browser smoke test](#browser-smoke-test) against
+  `runserver` with Redis and demo data. On failure it uploads the screenshot
+  and `server.log`.
+
+`.github/workflows/release.yml` runs on `vX.Y.Z` tags: it runs the checks,
+builds and pushes the image to GitHub Container Registry, and creates the
+GitHub Release from the CHANGELOG section. See [deploy.md](./deploy.md#5-release-a-version).
