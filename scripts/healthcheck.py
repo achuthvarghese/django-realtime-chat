@@ -1,17 +1,29 @@
 """Container health check: GET /healthz on the local server, exit 0 if 200.
 
-Uses only the standard library. The Host header is the first entry of
-DJANGO_ALLOWED_HOSTS (or localhost), so Django's host validation passes.
+Uses only the standard library. The Host header must pass Django's host
+validation: RELAY_HEALTH_HOST if set, otherwise the first entry of
+DJANGO_ALLOWED_HOSTS with any leading dot removed (".example.com" is sent as
+"example.com"; wildcard entries are skipped), otherwise "localhost".
 """
 
 import os
 import sys
 import urllib.request
 
-hosts = [h.strip() for h in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(",")]
-host = next((h for h in hosts if h and not h.startswith((".", "*"))), "localhost")
+
+def health_host():
+    explicit = os.environ.get("RELAY_HEALTH_HOST", "").strip()
+    if explicit:
+        return explicit
+    for entry in os.environ.get("DJANGO_ALLOWED_HOSTS", "").split(","):
+        entry = entry.strip().lstrip(".")
+        if entry and "*" not in entry:
+            return entry
+    return "localhost"
+
+
 request = urllib.request.Request(
-    "http://127.0.0.1:8000/healthz", headers={"Host": host}
+    "http://127.0.0.1:8000/healthz", headers={"Host": health_host()}
 )
 try:
     with urllib.request.urlopen(request, timeout=4) as response:

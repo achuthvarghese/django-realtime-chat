@@ -37,14 +37,14 @@ COPY --from=build /wheels /wheels
 COPY requirements.txt .
 RUN pip install --no-index --find-links=/wheels -r requirements.txt && rm -rf /wheels
 
-COPY --chown=app:app . /code/
+# Code stays root-owned and read-only for the app user; only /data is writable.
+COPY . /code/
 
 # Static files are collected at build time and served by WhiteNoise. The key
 # below is a throwaway used only for this command; it is not stored in the
 # image environment.
 RUN DJANGO_SECRET_KEY=build-only-not-a-secret DJANGO_DEBUG=false \
-    python manage.py collectstatic --noinput \
-    && chown -R app:app /code/staticfiles
+    python manage.py collectstatic --noinput
 
 USER app
 VOLUME ["/data"]
@@ -52,7 +52,7 @@ EXPOSE 8000
 
 # Sends the first allowed host as the Host header, so the check passes
 # ALLOWED_HOSTS validation. /healthz is exempt from the HTTPS redirect.
-COPY --chown=app:app scripts/healthcheck.py /usr/local/bin/relay-healthcheck
+COPY scripts/healthcheck.py /usr/local/bin/relay-healthcheck
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
     CMD ["python", "/usr/local/bin/relay-healthcheck"]
 
