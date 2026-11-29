@@ -6,7 +6,7 @@
     <h2 id="notify-device-label">This device</h2>
     <p class="muted">Desktop notifications appear while Relay is open in a background tab. Turning them on asks your browser for permission.</p>
     <div class="settings__device" data-notify-device data-device-state="nojs">
-        <p class="settings__device-text" data-notify-device-text>Needs JavaScript</p>
+        <div data-device-body><noscript><p class="settings__device-text" data-notify-device-text>Needs JavaScript</p></noscript></div>
     </div>
 </section>
 
@@ -40,7 +40,7 @@
         {% if muted_rooms %}
         <ul class="settings__muted" data-unmute-list>
             {% for r in muted_rooms %}
-            <li data-room-id="{{ r.id }}">
+            <li data-muted-room data-room-id="{{ r.id }}">
                 <label class="check settings__muted-row">
                     <input type="checkbox" name="rooms" value="{{ r.id }}">
                     <span class="avatar settings__muted-avatar{% if r.is_group %} settings__muted-avatar--group{% endif %}" aria-hidden="true">{{ r.initials }}</span>
@@ -52,7 +52,7 @@
             </li>
             {% endfor %}
         </ul>
-        <div><button class="btn btn--ghost" type="submit" data-unmute-submit>Unmute selected</button></div>
+        <div data-unmute-actions><button class="btn btn--ghost" type="submit" data-unmute-submit>Unmute selected</button></div>
         {% endif %}
         <p class="field__hint settings__status" role="status" data-unmute-status></p>
     </form>

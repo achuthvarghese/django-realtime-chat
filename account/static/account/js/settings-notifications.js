@@ -111,7 +111,7 @@
         const state = deviceState();
         device.dataset.deviceState = state;
         if (!label) {
-            label = device.querySelector("[data-notify-device-text]") || el("p", "settings__device-text");
+            label = el("p", "settings__device-text");
             label.dataset.notifyDeviceText = "";
             label.setAttribute("role", "status");
         }
@@ -191,7 +191,7 @@
                 tell(`Unmuted ${n} chat${n === 1 ? "" : "s"}.`);
                 if (!left) {
                     unmute.querySelector("[data-unmute-list]")?.setAttribute("hidden", "");
-                    unmute.querySelector("[data-unmute-submit]")?.closest("div")?.setAttribute("hidden", "");
+                    unmute.querySelector("[data-unmute-actions]")?.setAttribute("hidden", "");
                     const empty = unmute.querySelector("[data-unmute-empty]");
                     if (empty) empty.hidden = false;
                 }
