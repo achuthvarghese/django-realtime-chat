@@ -1,0 +1,483 @@
+"""Browser notifications (P10d): who is notified, what the frame says, rate
+limits, reactions, edits, and the socket path end to end."""
+
+from datetime import timedelta
+
+import pytest
+from channels.db import database_sync_to_async
+from django.contrib.auth import get_user_model
+from django.utils import timezone
+
+from account.models import Preference
+from chat import notifications
+from chat.models import Membership, Message, Room
+from chat.test_mute import mute
+from chat.tests import (  # noqa: F401 (fixtures)
+    arjun,
+    fresh_react_limits,
+    group,
+    lee,
+    make_communicator,
+    make_inbox,
+    maya,
+    room,
+)
+
+User = get_user_model()
+
+
+def say(room, user, text, reply_to=None, visible=None):
+    """A message saved as the consumer would, minus the sockets."""
+    message = Message.objects.create(
+        content=text, room=room, user=user, reply_to=reply_to
+    )
+    message.visible_for.add(*(visible if visible is not None else room.members.all()))
+    return message
+
+
+def build(room, message, mentioned=(), reply_to_author=None):
+    memberships = list(Membership.objects.filter(room=room).select_related("user"))
+    return dict(
+        notifications.for_new_message(
+            room, message, memberships, list(mentioned), reply_to_author
+        )
+    )
+
+
+def prefs(user, **values):
+    Preference.objects.update_or_create(user=user, defaults=values)
+
+
+@pytest.fixture
+def named(maya, arjun, lee):
+    User.objects.filter(pk=maya.pk).update(first_name="Maya", last_name="Patel")
+    maya.refresh_from_db()
+    return maya
+
+
+@pytest.mark.django_db
+class TestDirect:
+    def test_other_member_notified_with_text(self, named, arjun, room):
+        message = say(room, named, "Lunch   at\n1?")
+        result = build(room, message)
+        assert list(result) == [arjun.pk]
+        assert result[arjun.pk] == {
+            "type": "notify",
+            "kind": "direct",
+            "room": str(room.id),
+            "message": str(message.id),
+            "tag": f"room:{room.id}",
+            "title": "Maya Patel",
+            "body": "Lunch at 1?",
+            "url": f"/chat/?room={room.id}",
+        }
+
+    def test_never_the_author(self, maya, arjun, room):
+        assert maya.pk not in build(room, say(room, maya, "hi"))
+
+    def test_muted_direct_never_notifies(self, maya, arjun, room):
+        mute(room, arjun)
+        message = say(room, maya, "@arjun hi")
+        assert build(room, message, mentioned=[arjun]) == {}
+
+    def test_setting_off(self, maya, arjun, room):
+        prefs(arjun, notify_direct=False)
+        assert build(room, say(room, maya, "hi")) == {}
+
+    def test_mentions_setting_doesnt_matter_in_direct(self, maya, arjun, room):
+        prefs(arjun, notify_mentions=False)
+        result = build(room, say(room, maya, "@arjun hi"), mentioned=[arjun])
+        assert result[arjun.pk]["kind"] == "direct"
+
+    def test_show_text_off(self, maya, arjun, room):
+        prefs(arjun, notify_show_text=False)
+        result = build(room, say(room, maya, "secret plans"))
+        assert result[arjun.pk]["body"] == "Sent a message"
+        assert "secret" not in str(result)
+
+
+@pytest.mark.django_db
+class TestGroup:
+    def test_plain_message_notifies_nobody(self, maya, arjun, lee, group):
+        assert build(group, say(group, maya, "hello all")) == {}
+
+    def test_mention(self, named, arjun, lee, group):
+        result = build(group, say(group, named, "@arjun look"), mentioned=[arjun])
+        assert list(result) == [arjun.pk]
+        assert result[arjun.pk]["kind"] == "mention"
+        assert result[arjun.pk]["title"] == "Maya Patel in Design team"
+        assert result[arjun.pk]["body"] == "@arjun look"
+        assert result[arjun.pk]["tag"] == f"room:{group.id}"
+
+    def test_reply(self, maya, arjun, lee, group):
+        original = say(group, lee, "q")
+        result = build(
+            group, say(group, maya, "a", reply_to=original), reply_to_author=lee.pk
+        )
+        assert {pk: p["kind"] for pk, p in result.items()} == {lee.pk: "reply"}
+
+    def test_mention_wins_over_reply(self, maya, arjun, lee, group):
+        original = say(group, lee, "q")
+        message = say(group, maya, "@lee a", reply_to=original)
+        result = build(group, message, mentioned=[lee], reply_to_author=lee.pk)
+        assert result[lee.pk]["kind"] == "mention"
+
+    def test_mention_off_still_notifies_as_reply(self, maya, arjun, lee, group):
+        prefs(lee, notify_mentions=False)
+        original = say(group, lee, "q")
+        message = say(group, maya, "@lee a", reply_to=original)
+        result = build(group, message, mentioned=[lee], reply_to_author=lee.pk)
+        assert result[lee.pk]["kind"] == "reply"
+        prefs(lee, notify_replies=False)
+        assert build(group, message, mentioned=[lee], reply_to_author=lee.pk) == {}
+
+    @pytest.mark.parametrize(
+        "setting,kind",
+        [("notify_mentions", "mention"), ("notify_replies", "reply")],
+    )
+    def test_each_setting_off(self, maya, arjun, lee, group, setting, kind):
+        prefs(lee, **{setting: False})
+        original = say(group, lee, "q")
+        if kind == "mention":
+            message = say(group, maya, "@lee")
+            assert build(group, message, mentioned=[lee]) == {}
+        else:
+            message = say(group, maya, "a", reply_to=original)
+            assert build(group, message, reply_to_author=lee.pk) == {}
+
+    def test_other_settings_dont_block(self, maya, arjun, lee, group):
+        prefs(lee, notify_direct=False, notify_replies=False, notify_reactions=False)
+        assert lee.pk in build(group, say(group, maya, "@lee"), mentioned=[lee])
+
+    def test_muted_group_still_notifies_mentions_and_replies(
+        self, maya, arjun, lee, group
+    ):
+        mute(group, lee)
+        mute(group, arjun)
+        original = say(group, lee, "q")
+        assert lee.pk in build(group, say(group, maya, "@lee"), mentioned=[lee])
+        message = say(group, maya, "a", reply_to=original)
+        assert lee.pk in build(group, message, reply_to_author=lee.pk)
+        assert build(group, say(group, maya, "plain")) == {}
+
+    def test_own_reply_and_self_mention_dont_notify(self, maya, arjun, lee, group):
+        original = say(group, maya, "q")
+        message = say(group, maya, "@maya again", reply_to=original)
+        assert build(group, message, mentioned=[maya], reply_to_author=maya.pk) == {}
+
+    def test_removed_member_gets_nothing(self, maya, arjun, lee, group):
+        original = say(group, lee, "q")
+        Membership.objects.filter(room=group, user=lee).delete()
+        message = say(group, maya, "@lee a", reply_to=original)
+        assert build(group, message, mentioned=[lee], reply_to_author=lee.pk) == {}
+
+    def test_show_text_off_generic_bodies(self, maya, arjun, lee, group):
+        prefs(lee, notify_show_text=False)
+        prefs(arjun, notify_show_text=False)
+        original = say(group, lee, "q")
+        message = say(group, maya, "@arjun secret", reply_to=original)
+        result = build(group, message, mentioned=[arjun], reply_to_author=lee.pk)
+        assert result[arjun.pk]["body"] == "Mentioned you"
+        assert result[lee.pk]["body"] == "Replied to you"
+        assert "secret" not in str(result)
+
+    def test_settings_query_only_when_candidates(
+        self, maya, arjun, lee, group, django_assert_num_queries
+    ):
+        memberships = list(Membership.objects.filter(room=group).select_related("user"))
+        message = say(group, maya, "plain")
+        with django_assert_num_queries(0):
+            assert (
+                notifications.for_new_message(group, message, memberships, [], None)
+                == []
+            )
+        with django_assert_num_queries(1):
+            notifications.for_new_message(
+                group, message, memberships, [arjun, lee], None
+            )
+
+
+@pytest.mark.django_db(transaction=True)
+class TestReplyVisibility:
+    """The consumer passes reply_to_author only when they can still see the
+    original: cleared history, joined later, removed."""
+
+    async def reply_notifies(self, group, sender, original):
+        inbox = make_inbox(original.user)
+        await inbox.connect()
+        await inbox.receive_json_from()  # presence snapshot
+        socket = make_communicator(group.id, sender)
+        await socket.connect()
+        await socket.send_json_to(
+            {"type": "save_message", "message": "re", "reply_to": str(original.id)}
+        )
+        await socket.receive_json_from()
+        kinds = []
+        while not await inbox.receive_nothing(timeout=0.2):
+            frame = await inbox.receive_json_from()
+            if frame["type"] == "notify":
+                kinds.append(frame["kind"])
+        await socket.disconnect()
+        await inbox.disconnect()
+        return kinds
+
+    async def test_visible_original_notifies(self, maya, arjun, lee, group):
+        original = await database_sync_to_async(say)(group, lee, "q")
+        assert await self.reply_notifies(group, maya, original) == ["reply"]
+
+    async def test_cleared_original_doesnt(self, maya, arjun, lee, group):
+        original = await database_sync_to_async(say)(
+            group, lee, "q", visible=[maya, arjun]
+        )
+        assert await self.reply_notifies(group, maya, original) == []
+
+
+@pytest.mark.django_db
+class TestExcerpt:
+    def test_short_text_kept(self):
+        assert notifications.excerpt("  a \n\t b ") == "a b"
+
+    def test_cut_at_100_code_points(self):
+        text = "é" * 99 + "😀" + "tail"
+        cut = notifications.excerpt(text)
+        assert cut == "é" * 99 + "😀…"
+        assert len(cut) == 101
+        assert notifications.excerpt("x" * 100) == "x" * 100
+
+    def test_long_message_body(self, maya, arjun, room):
+        result = build(room, say(room, maya, "word " * 50))
+        assert result[arjun.pk]["body"].endswith("…")
+        assert len(result[arjun.pk]["body"]) <= 101
+
+
+@pytest.mark.django_db
+class TestReactions:
+    def message(self, room, author, text="my message"):
+        return say(room, author, text)
+
+    def test_author_notified(self, named, arjun, room):
+        message = self.message(room, arjun)
+        [(pk, payload)] = notifications.for_reaction(message, named, "thumbs_up")
+        assert pk == arjun.pk
+        assert payload == {
+            "type": "notify",
+            "kind": "reaction",
+            "room": str(room.id),
+            "message": str(message.id),
+            "tag": f"reaction:{message.id}",
+            "title": "Maya Patel",
+            "body": "Reacted \N{THUMBS UP SIGN}: my message",
+            "url": f"/chat/?room={room.id}",
+        }
+
+    def test_group_title(self, named, arjun, lee, group):
+        message = self.message(group, arjun)
+        [(_pk, payload)] = notifications.for_reaction(message, named, "party")
+        assert payload["title"] == "Maya Patel in Design team"
+
+    def test_own_reaction(self, maya, room):
+        assert notifications.for_reaction(self.message(room, maya), maya, "sad") == []
+
+    def test_author_not_member(self, maya, arjun, lee, group):
+        message = self.message(group, lee)
+        Membership.objects.filter(room=group, user=lee).delete()
+        assert notifications.for_reaction(message, maya, "sad") == []
+
+    def test_author_cant_see(self, maya, arjun, lee, group):
+        message = say(group, lee, "q", visible=[maya, arjun])
+        assert notifications.for_reaction(message, maya, "sad") == []
+
+    def test_muted(self, maya, arjun, room):
+        message = self.message(room, arjun)
+        mute(room, arjun)
+        assert notifications.for_reaction(message, maya, "sad") == []
+
+    def test_setting_off(self, maya, arjun, room):
+        prefs(arjun, notify_reactions=False)
+        assert notifications.for_reaction(self.message(room, arjun), maya, "sad") == []
+
+    def test_show_text_off(self, maya, arjun, room):
+        prefs(arjun, notify_show_text=False)
+        message = self.message(room, arjun, "secret")
+        [(_pk, payload)] = notifications.for_reaction(message, maya, "thumbs_up")
+        assert payload["body"] == "Reacted \N{THUMBS UP SIGN} to your message"
+        assert "secret" not in str(payload)
+
+
+@pytest.mark.django_db
+class TestReactionHook:
+    """set_reaction queues a notification only when a reaction is added."""
+
+    def test_add_notifies_remove_doesnt(
+        self, maya, arjun, room, django_capture_on_commit_callbacks
+    ):
+        from unittest import mock
+
+        from chat.reactions import set_reaction
+
+        message = say(room, arjun, "q")
+        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+            with django_capture_on_commit_callbacks(execute=True):
+                set_reaction(maya, room, str(message.id), "heart", True)
+            assert [c.args[0] for c in sent.call_args_list] == [arjun.pk]
+            sent.reset_mock()
+            with django_capture_on_commit_callbacks(execute=True):
+                set_reaction(maya, room, str(message.id), "heart", True)  # no-op
+                set_reaction(maya, room, str(message.id), "heart", False)
+            assert sent.call_args_list == []
+
+
+@pytest.mark.django_db
+class TestRateLimit:
+    def test_eleventh_is_dropped(self, maya, arjun):
+        from unittest import mock
+
+        payload = {"kind": "direct", "room": "r"}
+        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+            notifications.send([(arjun.pk, payload)] * 11 + [(maya.pk, payload)])
+        assert [c.args[0] for c in sent.call_args_list] == [arjun.pk] * 10 + [maya.pk]
+
+    def test_window_is_a_minute(self):
+        from core import ratelimit
+
+        assert all(ratelimit.hit("notify:x", 10, 60, now=0.0) for _ in range(10))
+        assert not ratelimit.hit("notify:x", 10, 60, now=59.9)
+        assert ratelimit.hit("notify:x", 10, 60, now=60.0)
+
+    def test_failed_send_is_logged_and_skipped(self, maya, arjun, caplog):
+        from unittest import mock
+
+        payload = {"kind": "direct", "room": "r"}
+        calls = []
+
+        def flaky(pk, event):
+            calls.append(pk)
+            if pk == maya.pk:
+                raise RuntimeError("down")
+
+        with mock.patch("chat.notifications.realtime.send_to_inbox", flaky):
+            notifications.send([(maya.pk, payload), (arjun.pk, payload)])
+        assert calls == [maya.pk, arjun.pk]
+        assert "Couldn't send a direct notification" in caplog.text
+
+
+async def notify_frames(inbox):
+    frames = []
+    while not await inbox.receive_nothing(timeout=0.2):
+        frame = await inbox.receive_json_from()
+        if frame["type"] == "notify":
+            frames.append(frame)
+    return frames
+
+
+@pytest.mark.django_db(transaction=True)
+class TestSocketPath:
+    async def test_message_and_edit(self, maya, arjun, lee, group):
+        inbox = make_inbox(arjun)
+        await inbox.connect()
+        await inbox.receive_json_from()
+        socket = make_communicator(group.id, maya)
+        await socket.connect()
+        await socket.send_json_to({"type": "save_message", "message": "plain"})
+        saved = await socket.receive_json_from()
+        assert await notify_frames(inbox) == []
+        # Mentions added by an edit never notify.
+        await socket.send_json_to(
+            {"type": "edit_message", "id": saved["id"], "message": "@arjun now"}
+        )
+        await socket.receive_json_from()
+        assert await notify_frames(inbox) == []
+        await socket.send_json_to({"type": "save_message", "message": "@arjun hi"})
+        await socket.receive_json_from()
+        [frame] = await notify_frames(inbox)
+        assert frame["kind"] == "mention" and frame["body"] == "@arjun hi"
+        await socket.disconnect()
+        await inbox.disconnect()
+
+    async def test_sender_gets_none(self, maya, arjun, room):
+        inbox = make_inbox(maya)
+        await inbox.connect()
+        await inbox.receive_json_from()
+        socket = make_communicator(room.id, maya)
+        await socket.connect()
+        await socket.send_json_to({"type": "save_message", "message": "@maya me"})
+        await socket.receive_json_from()
+        assert await notify_frames(inbox) == []
+        await socket.disconnect()
+        await inbox.disconnect()
+
+    async def test_rate_limited_but_counts_update(self, maya, arjun, room):
+        inbox = make_inbox(arjun)
+        await inbox.connect()
+        await inbox.receive_json_from()
+        socket = make_communicator(room.id, maya)
+        await socket.connect()
+        for i in range(12):
+            await socket.send_json_to({"type": "save_message", "message": f"m{i}"})
+            await socket.receive_json_from()
+        activity, notified = [], []
+        while not await inbox.receive_nothing(timeout=0.3):
+            frame = await inbox.receive_json_from()
+            if frame["type"] == "room_activity":
+                activity.append(frame["unread"])
+            elif frame["type"] == "notify":
+                notified.append(frame["body"])
+        assert activity[-1] == 12
+        assert notified == [f"m{i}" for i in range(10)]
+        await socket.disconnect()
+        await inbox.disconnect()
+
+
+@pytest.mark.django_db
+class TestSaveMessageQueryBudget:
+    """handle_save_message costs the same however many members there are:
+    no query per recipient for mute or settings."""
+
+    def run(self, room, sender, text):
+        from unittest import mock
+
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        from chat.channels.consumers import ChatConsumer
+
+        consumer = ChatConsumer()
+        consumer.user = sender
+        consumer.room = room
+        consumer.room_group_name = "g"
+        consumer.channel_layer = mock.Mock(group_send=mock.AsyncMock())
+        consumer.send = mock.Mock()
+        sent = []
+        with mock.patch(
+            "chat.notifications.realtime.send_to_inbox",
+            side_effect=lambda pk, event: sent.append(pk),
+        ):
+            with CaptureQueriesContext(connection) as ctx:
+                with self.on_commit(execute=True):
+                    consumer.handle_save_message({"message": text})
+        return len(ctx.captured_queries), sent
+
+    def test_flat_with_members(
+        self, maya, arjun, lee, group, django_capture_on_commit_callbacks
+    ):
+        from django.core.cache import cache
+
+        from chat import presence
+        from chat.tests import make_users
+
+        self.on_commit = django_capture_on_commit_callbacks
+        presence.mark_read(maya, group)  # an update both times, not an insert
+        mute(group, arjun)
+        small, sent = self.run(group, maya, "@arjun @lee hi")
+        assert sorted(sent) == sorted([arjun.pk, lee.pk])
+        extra = make_users("p", 30)
+        group.members.add(*extra)
+        for user in extra[::2]:
+            mute(group, user)
+            prefs(user, notify_mentions=False)
+        cache.clear()
+        text = "@arjun @lee " + " ".join(f"@{u.username}" for u in extra)
+        big, sent = self.run(group, maya, text)
+        assert len(sent) == 2 + 15
+        # Mention rows are one bulk insert; settings one query for all.
+        assert big == small
