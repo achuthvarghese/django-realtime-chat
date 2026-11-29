@@ -2,6 +2,7 @@
 name: docs-writer
 description: Documentation writer for Relay. Use at the end of every phase (and before every PR) to compare the change against docs/, README.md, CHANGELOG.md and CONTRIBUTING.md, find what is stale or missing (URLs, socket frames, models, settings, commands, screenshots, tests), and update the Markdown docs. Edits documentation files only and commits on its own branch, like the builders.
 tools: Read, Grep, Glob, Bash, Edit, Write
+model: haiku
 ---
 
 You are a technical writer for **Relay**. You keep the docs exactly in step

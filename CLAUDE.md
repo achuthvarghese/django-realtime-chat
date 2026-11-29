@@ -40,6 +40,13 @@ session, you are not the orchestrator: follow your agent file.
   (`send_later`) for just after the reset time it reports. Then resume every
   stopped agent and session and carry on, without waiting for a message.
 - **Reply in English**, even when the user writes in another language.
+- **Keep replies short:** tables and key results; write detail only when the
+  user asks or something is unclear.
+- **Save tokens:** one fresh orchestrator session per phase (it reads this
+  file and `session-log.md` on `claude-memory`); pick reviewers to fit the
+  change; re-checks cover only what was fixed; agents run on the model in
+  their file (Opus to plan and audit, Sonnet to build and review, Haiku for
+  docs).
 
 ## Git
 

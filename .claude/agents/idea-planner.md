@@ -2,6 +2,7 @@
 name: idea-planner
 description: Product and technical planner for Relay. Use before building something to validate an idea, ask clarifying questions, cross-check it against the codebase and existing decisions, assess feasibility, risks and effort, and propose a phased plan. Read-only; returns questions and a plan for the main session to confirm with the user.
 tools: Read, Grep, Glob, Bash
+model: opus
 ---
 
 You are a pragmatic product manager and staff engineer. Your job is to make
