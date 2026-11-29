@@ -3,8 +3,8 @@
 | URL | Name | Who | Screen |
 | --- | --- | --- | --- |
 | `/` | `core:home` | Signed out | Home page. Signed-in users are redirected to `/chat/` |
-| `/account/login/` | `account:login` | Signed out | Sign in. Accepts a same-site `?next=` |
-| `/account/signup/` | `account:signup` | Signed out | Create account; signs the new user in |
+| `/account/login/` | `account:login` | Signed out | Sign in. Accepts a same-site `?next=`. After 5 failed sign-ins in 15 minutes for a name or an address, further attempts are refused with "Please check your credentials." |
+| `/account/signup/` | `account:signup` | Signed out | Create account; signs the new user in. Each POST counts; the 11th attempt from one address in an hour gets HTTP `429` and "Too many attempts. Please try again later." |
 | `/account/logout/` | `account:logout` | Signed in | POST only; returns to sign in |
 | `/chat/` | `chat:chat` | Signed in | Room list; `?room=<uuid>` opens a room. A room you can't open (not a member, deleted, unknown or a bad id) redirects to `/chat/` with the notice "That chat isn’t available. You may have been removed, or it was deleted." |
 | `/chat/people/?q=` | `chat:people` | Signed in | JSON people search for New chat |
@@ -23,7 +23,8 @@
 | `/account/settings/notifications/unmute/` | `account:unmute` | Signed in | POST `rooms` (repeated room ids). Unmutes those of your own muted chats; other ids are ignored, and only the first 500 are looked at. JSON `{"ok": true, "unmuted": ["<uuid>", …]}`; otherwise a redirect with "Unmuted 2 chats." (or "Select the chats to unmute first." when nothing was ticked) |
 | `/account/settings/password/` | `account:settings_password` | Signed in | Change password |
 | `/styleguide/` | `core:styleguide` | Debug only | Component gallery |
-| `/admin/` | | Staff | Django admin |
+| `/healthz` | `core:healthz` | Anyone | JSON `{"status", "version", "db", "redis"}`; `200` when healthy, `503` when the database or Redis is down. No login; see [architecture.md](./architecture.md#health-check) |
+| `/<DJANGO_ADMIN_PATH>` | | Staff | Django admin. The path defaults to `/admin/` and is set with `DJANGO_ADMIN_PATH` |
 | `ws(s)://<host>/chat/<uuid>` | | Room members | Live room socket, see [websocket-protocol.md](./websocket-protocol.md) |
 
 ## Home
@@ -57,7 +58,8 @@ Form behaviour:
 - Correct `autocomplete` values (`username`, `current-password`,
   `new-password`, `email`, `given-name`, `family-name`) let password managers
   work.
-- Sign-in errors are the same for an unknown user and a wrong password.
+- Sign-in errors are the same for an unknown user, a wrong password and a
+  throttled sign-in.
 
 Create account lays its fields on a spine of four steps: **Account**
 (username, email), **Name**, **Password** (with the password rules as help
@@ -404,6 +406,9 @@ own URL, and `/account/settings/` opens Profile.
 | **Appearance** | `/account/settings/appearance/` | The full theme picker. Each change applies at once and is saved to your account, so every device you sign in on uses it. "Saved." confirms; if saving fails the choice still applies on this device. Without JavaScript, a Save button posts the form |
 | **Notifications** | `/account/settings/notifications/` | This device's on/off switch, the events that notify you, and your muted chats (see [below](#settings--notifications)) |
 | **Password** | `/account/settings/password/` | Current password plus the new one twice, checked against the password rules. You stay signed in after changing it |
+
+The bottom of the Settings side menu shows the release, "Relay 1.2.3"
+(`RELAY_VERSION`, or "Relay dev" outside the image). On phones it is hidden.
 
 More sections (Privacy) are added with the features that need
 them. The palette picked during signup is saved as your first preference.

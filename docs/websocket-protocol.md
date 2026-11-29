@@ -48,6 +48,39 @@ The client redirects to the login page on `4401`. On `4403` it shows the
 pane (see [screens.md](./screens.md#when-the-open-room-goes-away)). The page stays on that pane;
 it doesn't return to the list by itself.
 
+## Close codes
+
+| Code | Meaning | Client behaviour |
+| --- | --- | --- |
+| `4401` | Not signed in | Room socket: the page goes to sign-in. Inbox socket: no reconnect |
+| `4403` | Not a member of the room any more | Room socket: "You're no longer in" pane |
+| `4404` | Room unknown or deleted | Room socket: "was deleted" pane |
+| `4429` | Too many refused write frames (flood) | The page shows offline and reconnects with backoff |
+
+Codes 4000 to 4999 are reserved for applications, and these are Relay's.
+
+## Rate limits
+
+Each user may send at most 20 write frames (`save_message`, `edit_message`,
+`delete_message` and `clear_room`) in 10 seconds. The count covers all the
+user's sockets. `react` has its own limit (see [Reactions](#react)), and other
+frames, such as `read` and `typing`, are not counted here.
+
+A write frame over the limit is refused. The socket answers with a `429` error
+whose `for` is the frame type, and saves nothing:
+
+```json
+{"type": "error", "code": 429, "message": "Slow down", "ts": "…", "for": "save_message"}
+```
+
+A socket that keeps sending write frames after 20 refused frames in a row is
+closed with `4429`. Only an accepted write resets the count, so sending other
+frames doesn't clear it.
+
+The count lives in the shared Django cache. Set `REDIS_URL` when you run more
+than one process, so every process shares it. See
+[Rate limits](./architecture.md#rate-limits).
+
 ## Client to server
 
 Every frame is a JSON object with a `type`.
@@ -396,8 +429,9 @@ you (the server answers `403`).
 
 Sent for invalid JSON, a non-object payload, an unknown `type`, an empty or
 over-long message, a refused reply, editing or deleting a message you can't
-change, a refused, rate-limited or failed reaction (`400`, `429`, `503`), and
-when a connection is refused (`403`, `404`).
+change, a refused, rate-limited or failed reaction (`400`, `429`, `503`), a
+write frame over the [write limit](#rate-limits) (`429` "Slow down"), and when
+a connection is refused (`403`, `404`).
 
 `for` is the `type` of the client frame the error answers (`save_message`,
 `edit_message`, `delete_message`, `react`, …), so the page can tell which
