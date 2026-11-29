@@ -18,6 +18,10 @@
 - Don't wait for the user after a usage limit: schedule a check-in just
   after the reset time and resume every stopped agent and session.
 - Reply in English, even when the user writes in another language.
+- Keep replies short (tables, key results); detail only when asked/unclear.
+- One fresh orchestrator session per phase, started by the user in their
+  claude.ai project; it reads CLAUDE.md and this log. Agent models: Opus
+  plan/audit, Sonnet build/review, Haiku docs.
 
 ## Pull request history
 
@@ -106,12 +110,14 @@
 ## Roadmap
 
 Decided after P10d (29 Nov 2026):
-1. **Production readiness and release process** (next, being planned):
+1. **P11a production release** — CONFIRMED, contract in
+   `plans/p11a-production-release.md`, branch `dev-production-release`:
    release tags `vX.Y.Z` on master → GitHub Release → CI-built Docker image
    (recommended over a production branch); hardening (rate limits on login,
    sign-up and messages; Redis timeout bug; SQLite backups; static files;
    logging; health check with version; browser tests in CI); then deploy.
-2. **Password reset** (needs an email provider).
+2. **Password reset**: email reset skipped by the user; later phase with
+   recovery codes and/or an authenticator app.
 3. P10e command palette (⌘K, search, `/clear` `/invite` `/leave` `/me`).
 4. P11 polish: shortcuts help, group colours (8 presets), and the "worth
    doing" backlog (badge/preview contrast in Slate/Paper, clearing counts
