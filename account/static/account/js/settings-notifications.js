@@ -103,13 +103,19 @@
         return node;
     }
 
+    // The state line stays in place (a live region that is already in the
+    // page announces its changes); the button and note are rebuilt.
+    let label = null;
     function renderDevice({ focus = false, note = "" } = {}) {
         if (!device) return;
         const state = deviceState();
         device.dataset.deviceState = state;
-        const body = device.querySelector("[data-device-body]") || device;
-        const label = el("p", "notify-device__state", TEXT[state]);
-        label.setAttribute("role", "status");
+        if (!label) {
+            label = device.querySelector("[data-notify-device-text]") || el("p", "settings__device-text");
+            label.dataset.notifyDeviceText = "";
+            label.setAttribute("role", "status");
+        }
+        label.textContent = TEXT[state];
         const parts = [label];
         if (state === "on" || state === "off") {
             const button = el("button", `btn btn--sm ${state === "on" ? "btn--ghost" : "btn--primary"}`, state === "on" ? "Turn off" : "Turn on");
@@ -117,9 +123,9 @@
             button.dataset.deviceToggle = state === "on" ? "off" : "on";
             parts.push(button);
         }
-        if (note) parts.push(el("p", "field__hint notify-device__note", note));
-        body.replaceChildren(...parts);
-        if (focus) body.querySelector("button")?.focus();
+        if (note) parts.push(el("p", "field__hint settings__device-note", note));
+        device.replaceChildren(...parts);
+        if (focus) device.querySelector("button")?.focus();
     }
 
     if (device) {
@@ -171,21 +177,21 @@
                 tell("Select the chats to unmute first.", true);
                 return;
             }
-            const button = unmute.querySelector('button[type="submit"]');
+            const button = unmute.querySelector("[data-unmute-submit]");
             if (button) button.disabled = true;
             try {
                 const result = await postForm(unmute.action, new FormData(unmute));
                 if (!result.ok || !Array.isArray(result.unmuted)) throw new Error(result.error || "not ok");
                 const done = new Set(result.unmuted.map(String));
                 for (const box of unmute.querySelectorAll('input[name="rooms"]')) {
-                    if (done.has(box.value)) box.closest("[data-muted-room]")?.remove();
+                    if (done.has(box.value)) box.closest("li[data-room-id]")?.remove();
                 }
                 const left = unmute.querySelectorAll('input[name="rooms"]').length;
                 const n = done.size;
                 tell(`Unmuted ${n} chat${n === 1 ? "" : "s"}.`);
                 if (!left) {
                     unmute.querySelector("[data-unmute-list]")?.setAttribute("hidden", "");
-                    unmute.querySelector("[data-unmute-actions]")?.setAttribute("hidden", "");
+                    unmute.querySelector("[data-unmute-submit]")?.closest("div")?.setAttribute("hidden", "");
                     const empty = unmute.querySelector("[data-unmute-empty]");
                     if (empty) empty.hidden = false;
                 }

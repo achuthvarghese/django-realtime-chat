@@ -1020,3 +1020,6 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
 @media (forced-colors: active) {
     .room-link--muted .room-link__avatar { opacity: 1; }
 }
+
+/* Details: Mute toggle sits with Clear history in "This chat". */
+.details__mute { display: contents; }
