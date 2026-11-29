@@ -46,11 +46,22 @@ Rooms are created by `chat/services.py`: `get_or_create_direct_room` and
 | `room`, `user` | Unique together (`room.memberships`, `user.memberships`) |
 | `is_admin` | Admins can rename, remove members, change admins and delete the group |
 | `joined_at` | When they joined; decides who becomes admin when the last admin leaves |
+| `muted_at` | When the member muted the chat; null when not muted. Muting again keeps the first time. Settings lists muted chats newest first by it |
 
 Stored in `chat_room_members`, the table Django first created for
 `Room.members`. Migration `chat/0004_group_admins` adopted it without copying
 rows, then made each existing group's earliest-added member its admin and
 creator.
+
+A muted chat keeps counting unread, but the room list hides the count,
+leaves it out of the tab title except for its "@" count, and it notifies
+only for mentions and replies (see
+[screens.md](./screens.md#notifications-and-mute)). Leaving or being removed
+deletes the row, so rejoining starts unmuted. Migration
+`chat/0008_membership_muted_at` adds the nullable column (a plain
+`ADD COLUMN` on SQLite, no table rebuild). Mute changes go through
+`chat/services.py`: `set_muted`, `muted_rooms` and `unmute_rooms` (at most
+`MAX_UNMUTE` = 500 ids per call). Memberships are in the Django admin.
 
 ## `chat.Message`
 
@@ -227,8 +238,20 @@ Rows older than an hour are removed when anyone connects.
 | `palette` | `graphite`, `midnight`, `slate`, `plum`, `moss`, `paper` | `graphite` |
 | `mode` | `light`, `dark`, `system` | `system` |
 | `density` | `compact`, `comfortable` | `compact` |
+| `notify_direct` | Notify for direct messages | `True` |
+| `notify_mentions` | Notify for mentions of you in groups | `True` |
+| `notify_replies` | Notify for replies to your messages in groups | `True` |
+| `notify_reactions` | Notify for reactions to your messages | `True` |
+| `notify_show_text` | Put the message text in notifications; off sends a fixed phrase instead | `True` |
 | `updated_at` | Set on save | |
 
-A row is created the first time a user saves an appearance choice (or picks a
-palette during signup). `Preference.for_user(user)` returns the saved row or an
+`Preference.NOTIFY_FIELDS` lists the five `notify_*` fields. They follow the
+account; whether notifications are on at all is a per-device choice kept in
+the browser. Migration `account/0003_notification_preferences` adds them
+(SQLite rebuilds the small preference table).
+
+A row is created the first time a user saves an appearance or notification
+choice (or picks a palette during signup). Saves write only the fields that
+changed (`update_or_create`), so Appearance in one tab and Notifications in
+another can't undo each other. `Preference.for_user(user)` returns the saved row or an
 unsaved one holding the defaults.

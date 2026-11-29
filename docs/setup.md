@@ -66,12 +66,28 @@ root is loaded automatically; real environment variables take precedence.
   so every Daphne process shares one window per user. Without `REDIS_URL`,
   Django's default `LocMemCache` is used: it lives in each process's memory,
   which is fine for a single process (development, tests).
+- The notification rate limits (see [Notifications](#notifications)) use the
+  same cache, so they need Redis to be shared across processes in the same
+  way.
 - SQLite waits up to 20 seconds for a write lock and starts transactions in
   `IMMEDIATE` mode (`OPTIONS = {"timeout": 20, "transaction_mode":
   "IMMEDIATE"}` in `settings.py`), instead of failing with "database is
   locked" when sockets and requests write together. If marking a room read still hits a
   locked database, the server logs a warning and keeps the socket open; a
   reaction that hits one gets a `503` "Try again" error instead.
+
+## Notifications
+
+Browser notifications need a secure context: HTTPS, or `localhost` /
+`127.0.0.1` in development. Over plain HTTP on any other host, Settings →
+Notifications shows "Needs HTTPS" and nothing is shown. They work only in
+desktop browsers, and only while the chat page is open in a tab.
+
+The limits (10 notifications per minute per recipient, 3 per minute per
+sender, one per reaction every 5 minutes) are counted in the Django cache by
+`core/ratelimit.py`. Set `REDIS_URL` when you run more than one process, so
+every process shares the counts; with the per-process `LocMemCache` each
+process counts on its own.
 
 ## Upgrading
 
@@ -96,3 +112,9 @@ database.
 model state only, so the message table isn't rebuilt. It fills in nothing:
 messages sent before the upgrade show no mentions and don't count towards
 the "@" badge.
+
+`chat/0008_membership_muted_at` adds `Membership.muted_at` (null: nobody is
+muted after the upgrade). On SQLite it is a plain `ADD COLUMN`.
+`account/0003_notification_preferences` adds the five `notify_*` fields to
+`Preference`, all on, so existing users get every notification event; on
+SQLite it rebuilds the small preference table.

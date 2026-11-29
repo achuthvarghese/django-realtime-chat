@@ -12,12 +12,15 @@
 | `/chat/rooms/summaries/` | `chat:summaries` | Signed in | JSON `{"rooms": [...]}`: every room-list row, most recent first. The list resyncs with it when the inbox socket reconnects |
 | `/chat/rooms/<uuid>/summary/` | `chat:summary` | Room members | JSON room-list row (the `room` object of the inbox `room_added` frame) |
 | `/chat/rooms/<uuid>/details/` | `chat:details` | Room members | HTML for the Details panel |
+| `/chat/rooms/<uuid>/mute/` | `chat:mute` | Room members (404 otherwise) | POST `muted=1` (mute) or `muted=0` (unmute). Muting an already muted chat keeps its first mute time. JSON `{"ok": true, "muted": true}` with `Accept: application/json`; otherwise a redirect to the chat (or a same-site `next`) with "Chat muted." or "Chat unmuted.". Any other `muted` value: 400 `{"ok": false, "error": "Invalid value"}` |
 | `/chat/rooms/<uuid>/group/<action>/` | `chat:group_action` | Room members | POST; `action` is `add` (`members`), `rename` (`name`), `make-admin`, `remove-admin`, `remove` (`username`), `leave` or `delete`. JSON with `Accept: application/json`, otherwise a redirect with a notice |
 | `/chat/new/direct/` | `chat:start_direct` | Signed in | POST `username`; opens or creates the direct chat |
 | `/chat/new/group/` | `chat:start_group` | Signed in | POST `name` and `members`; creates a group |
 | `/account/settings/` | `account:settings` | Signed in | Redirects to the Profile section |
 | `/account/settings/profile/` | `account:settings_profile` | Signed in | Name and email |
 | `/account/settings/appearance/` | `account:appearance` | Signed in | GET shows the section; POST any of `palette`, `mode`, `density` (JSON when `Accept: application/json`) |
+| `/account/settings/notifications/` | `account:notifications` | Signed in | GET shows the section. POST saves the event settings: the no-JS form sends all five (`notify_direct`, `notify_mentions`, `notify_replies`, `notify_reactions`, `notify_show_text`; an unchecked box is off). Scripts send `field=<name>` plus that box's value when ticked, and only that setting is saved. JSON `{"ok": true, "notify_direct": true, …}` (all five) with `Accept: application/json`; an unknown `field` gives 400 `{"ok": false, "error": "Unknown setting"}`. Otherwise a redirect with "Notification settings saved." |
+| `/account/settings/notifications/unmute/` | `account:unmute` | Signed in | POST `rooms` (repeated room ids). Unmutes those of your own muted chats; other ids are ignored, and only the first 500 are looked at. JSON `{"ok": true, "unmuted": ["<uuid>", …]}`; otherwise a redirect with "Unmuted 2 chats." (or "Select the chats to unmute first." when nothing was ticked) |
 | `/account/settings/password/` | `account:settings_password` | Signed in | Change password |
 | `/styleguide/` | `core:styleguide` | Debug only | Component gallery |
 | `/admin/` | | Staff | Django admin |
@@ -99,8 +102,17 @@ Styles `account/static/account/css/auth.css`, script
   unread count. Screen readers hear "Mentions and replies: 2. Unread: 5." The
   chip updates live and clears when you open the chat; there is no separate
   "read" for mentions. Direct chats never show it, since every message there
-  is for you. The tab title counts unread messages only. Each row carries
+  is for you. The tab title counts unread messages only, except in muted
+  chats (below). Each row carries
   `data-room-type` (`group` or `private`) and `data-mentions` (its count).
+- **Muted chats** are dimmed (`.room-link--muted`) and show a small bell-off
+  icon before the badges; screen readers hear "Muted." in the row. The
+  unread count and bold text are hidden, but the "@" chip still shows. A
+  muted chat keeps its place in the list. The tab title counts unread in
+  chats you haven't muted plus the "@" count of muted ones. Rows carry
+  `data-muted` (`true` or `false`). Muting or unmuting in any tab, or in
+  Settings, updates the row in every open tab. On the tablet rail the icon
+  sits where the badges go and gives way to the "@" chip.
 - The list changes live, without a reload: a chat or group someone starts
   with you grows into place at the top and briefly flashes the accent colour,
   a renamed group updates its title, and a group you're removed from (or
@@ -337,6 +349,7 @@ edit and leaves the panel open.
 | + Add people | Any member | Search by name or username, pick people as chips, **Add to group** |
 | Member menu (⋯) | Admins | **Make admin** / **Remove admin**, **Remove from group** (asks first) |
 | Your own menu (⋯) | Admins | **Step down as admin** when other admins exist; otherwise a note says to make someone else admin first |
+| Mute notifications / Unmute notifications | Everyone | In "This chat". The button's label says what pressing it does. In a group, while muted, a hint reads "You'll still be notified about mentions and replies." (direct chats have no hint: a muted direct chat never notifies). See [Notifications and mute](#notifications-and-mute) |
 | Clear history (for you) | Everyone | Same as before, now here instead of the header |
 | Leave group | Everyone in a group | Asks first; warns the only admin that the longest-standing member will become admin. Returns to the list with "You left <group>." |
 | Delete group | Admins | Asks first; deletes the group and its messages for everyone |
@@ -389,10 +402,94 @@ own URL, and `/account/settings/` opens Profile.
 | --- | --- | --- |
 | **Profile** | `/account/settings/profile/` | Your initials avatar, name and read-only @username ("usernames can't be changed"); first name, last name and email (required, validated). Saving shows "Profile saved." |
 | **Appearance** | `/account/settings/appearance/` | The full theme picker. Each change applies at once and is saved to your account, so every device you sign in on uses it. "Saved." confirms; if saving fails the choice still applies on this device. Without JavaScript, a Save button posts the form |
+| **Notifications** | `/account/settings/notifications/` | This device's on/off switch, the events that notify you, and your muted chats (see [below](#settings--notifications)) |
 | **Password** | `/account/settings/password/` | Current password plus the new one twice, checked against the password rules. You stay signed in after changing it |
 
-More sections (Notifications, Privacy) are added with the features that need
+More sections (Privacy) are added with the features that need
 them. The palette picked during signup is saved as your first preference.
+
+### Settings → Notifications
+
+Template `account/templates/account/settings/notifications.html`, script
+`account/static/account/js/settings-notifications.js`.
+
+**This device** turns browser notifications on or off for this browser only
+(stored in `localStorage` as `relay.notify.device`). The state line
+(`data-notify-device`, with `data-device-state`) reads:
+
+| State | Text | Button |
+| --- | --- | --- |
+| `unsupported` | "Not supported in this browser" (phones, and browsers without `Notification`) | None |
+| `insecure` | "Needs HTTPS" (not HTTPS and not localhost) | None |
+| `denied` | "Blocked in your browser settings", with "Allow notifications for this site in your browser to turn them on." | None |
+| `on` | "On for this browser" | Turn off |
+| `off` | "Off for this browser" | Turn on |
+| `nojs` | "Needs JavaScript" | None |
+
+Only **Turn on** asks the browser for permission. If you dismiss the prompt,
+the note says "Notifications stay off until you allow them." The state is
+checked again when you come back to the tab, since permission can change in
+the browser's site settings.
+
+**Notify me about** follows your account to every device: Direct messages,
+Mentions, Replies, Reactions to your messages, and Show message text (all on
+by default). With Show message text off, notifications say only who wrote
+and what they did ("Sent a message", "Mentioned you"). Each checkbox saves
+when it changes, only that setting, and "Saved." confirms; if saving fails
+the box goes back and an error shows. Without JavaScript, a **Save
+notifications** button posts the form.
+
+**Muted chats** lists your muted chats, most recently muted first, each with
+its avatar, title and "Muted <date>", and a checkbox. **Unmute selected**
+unmutes the ticked ones (there is no "unmute all"); with JavaScript the
+button waits until something is ticked, the rows go in place, "Unmuted 2
+chats." shows and focus moves to the next row (or to "No muted chats." when
+the list is empty). Without JavaScript it is a plain form that redirects
+back.
+
+## Notifications and mute
+
+**Mute** is quiet, not silent. A muted chat keeps counting unread, but hides
+the count, stays out of the tab title and notifies only when someone
+mentions you or replies to you in a group. A muted direct chat never
+notifies, and reactions in a muted chat never notify. Mute lasts until you
+unmute; leaving or being removed from a group resets it. Mute from the
+Details panel; unmute there or in Settings → Notifications.
+
+**Browser notifications** appear while Relay's chat page is open in a tab
+that is hidden (another tab or window is in front). You get them for:
+
+- every message in a direct chat,
+- mentions of you in a group, and replies to your messages you can still
+  see,
+- someone else's reaction to your message.
+
+Never for your own messages and reactions, and never for edits. A group
+notification is titled "Maya Rao mentioned you in Ops" or "Maya Rao replied
+to you in Ops"; a direct one with the sender's name. A newer message in the
+same chat replaces the older notification. Clicking one brings Relay to the
+front and opens the chat. Opening the chat closes its notifications. With
+several Relay tabs open, only one of them alerts, and none while any Relay
+tab is visible. At most 10 notifications a minute reach you; the rest are
+dropped (the room list still updates). Past 3 a minute from one person, the
+notification's text still updates but it doesn't alert again.
+The frame and rules are in
+[websocket-protocol.md](./websocket-protocol.md#notifications-in-the-browser).
+
+### Known limits
+
+- Desktop browsers only. Phones show "Not supported in this
+  browser" (they need a service worker, which Relay doesn't have).
+- Notifications come only while Relay's chat page is open in a tab. Closed
+  tabs, and tabs on other Relay pages, get none.
+- They need HTTPS outside localhost.
+- "Show message text" off keeps message text out of notifications, but the
+  room list preview still shows it.
+- Muting needs JavaScript, since the Details panel opens with JavaScript.
+  Unmuting from Settings works without it.
+- When a message is deleted, the operating system's notification centre may
+  keep its notification. A tab closes notifications for deletes in the room
+  it has open; deletes in other rooms don't close them.
 
 ## Username rules
 

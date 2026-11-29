@@ -3,6 +3,67 @@
 Changes are grouped by rework phase. Each phase lands as its own pull request
 into `master`.
 
+## Phase 10d: notifications and mute
+
+Mute a chat to quiet it, and get desktop browser notifications while Relay
+is in a background tab. Mute is quiet, not silent: a muted chat keeps its
+"@" for mentions and replies, and those still notify. Notifications need a
+desktop browser, HTTPS outside localhost and Relay's chat page open in a
+tab; phones show "Not supported in this browser". See the known limits in
+[screens.md](./docs/screens.md#known-limits).
+
+### Added
+- `Membership.muted_at` (null: not muted), migration
+  `chat/0008_membership_muted_at`. Leaving or being removed resets it.
+  Memberships are in the Django admin.
+- `Preference` notification fields, all on by default: `notify_direct`,
+  `notify_mentions`, `notify_replies`, `notify_reactions`,
+  `notify_show_text`; migration `account/0003_notification_preferences`.
+- `POST /chat/rooms/<uuid>/mute/` (`chat:mute`) with `muted=1|0`: members
+  only (404 otherwise), JSON or a redirect back (or to a same-site `next`).
+- A "Mute notifications" / "Unmute notifications" toggle in Details under
+  "This chat". In groups, while muted, a hint says you'll still be notified
+  about mentions and replies.
+- Muted rows in the room list: dimmed (`.room-link--muted`), a bell-off
+  icon and "Muted." for screen readers, the unread count hidden and the "@"
+  chip kept. The tab title counts unread in unmuted chats plus "@" in muted
+  ones. Room objects carry `"muted"`; rows carry `data-muted`.
+- Settings → Notifications (`account:notifications`): this device's on/off
+  switch (unsupported, needs HTTPS, blocked, on, off, needs JavaScript),
+  the five event settings, saved one checkbox at a time with `field` (or all
+  at once without JavaScript), and the muted chats with "Unmute selected"
+  (`account:unmute`, at most 500 ids, others' ids ignored).
+- `chat/notifications.py` and the inbox `notify` frame (`kind`, `room`,
+  `message` as a UUID string, `tag`, `title`, `body`, `url`, `nid`,
+  `silent`): direct messages, mentions, replies you can still see, and
+  reactions to your messages, never your own and never for edits. Bodies
+  are a 100-character excerpt, or a fixed phrase with Show message text
+  off.
+- Rate limits: 10 notifications a minute per recipient (the rest dropped),
+  3 a minute from one sender (past that sent `silent`), and one per
+  reactor, message and emoji every 5 minutes.
+- The inbox `rooms_muted` frame: one frame to your own tabs however many
+  chats you muted or unmuted.
+- `core/ratelimit.py`, a sliding-window rate limit in the Django cache,
+  now used by reactions too.
+- `core/js/tabs.js` on every signed-in page: tabs share visibility over the
+  `relay-visibility` BroadcastChannel, so no notification shows while a
+  Relay tab is visible, one hidden tab is elected to alert, and opened rooms
+  and deleted messages close notifications in every tab.
+- `chat/js/notifications.js` and `account/js/settings-notifications.js`.
+- Demo data: `maya` has Ops muted (her title is "(7)"), `arjun` has his
+  chat with Lee muted, and `lee` has Show message text off.
+
+### Changed
+- The Details panel builds only its room's summary instead of every row.
+- New messages load the room's memberships with their users once, inside
+  the save transaction, for both visibility and notifications.
+
+### Fixed
+- Saving Appearance rewrote the whole preference row, so a save in another
+  tab could be undone. Appearance and notification saves now write only the
+  fields they change.
+
 ## Phase 10c: mentions
 
 Mention a member with `@username`. The name is highlighted in the message,

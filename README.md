@@ -23,6 +23,11 @@ when the speaker changes.
 - **Mentions**: type `@` to pick a member from a list; their name is
   highlighted in the message. Group chats with unread mentions of you, or
   replies to you, show an "@" next to the unread count.
+- **Mute and notifications**: mute a chat to hide its unread count (mentions
+  and replies still get through), and get desktop browser notifications for
+  direct messages, mentions, replies and reactions while Relay is in a
+  background tab. Choose the events, and whether they show message text, in
+  Settings.
 - **Infinite scroll** through history, 50 messages at a time.
 - **Presence, typing and unread**: online dots, "… is typing…", per-room unread
   badges and a count in the tab title.
