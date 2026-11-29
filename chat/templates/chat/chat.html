@@ -38,7 +38,7 @@
                     <span class="room-link__meta">
                         <time class="room-link__time" {% if r.last_at %}datetime="{{ r.last_at|date:'c' }}" data-relative{% endif %}>{% if r.last_at %}{{ r.last_at|date:"H:i" }}{% endif %}</time>
                         <span class="room-link__badges">
-                            <span class="room-link__muted-state" {% if not r.muted %}hidden{% endif %}>{% include "chat/partials/icon_bell_off.html" with class="room-link__muted" %}<span class="visually-hidden">Muted. </span></span>
+                            {% if r.muted %}<span class="room-link__muted-state">{% include "chat/partials/icon_bell_off.html" with class="room-link__muted" %}<span class="visually-hidden">Muted. </span></span>{% endif %}
                             <span class="badge room-link__mentions" {% if not r.mentions %}hidden{% endif %}><span aria-hidden="true">@</span><span class="visually-hidden">Mentions and replies: <span data-mention-count>{% if r.mentions > 99 %}99+{% else %}{{ r.mentions|default:0 }}{% endif %}</span>. </span></span>
                             <span class="badge room-link__unread" {% if not r.unread or r.muted %}hidden{% endif %}><span class="visually-hidden">Unread: </span><span data-unread-count>{% if r.unread > 99 %}99+{% else %}{{ r.unread }}{% endif %}</span></span>
                         </span>

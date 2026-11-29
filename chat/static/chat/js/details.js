@@ -179,6 +179,15 @@
         }
     });
 
+    // inbox.js: chats were muted or unmuted (here, in another tab or in
+    // Settings). Keep this chat's toggle in step.
+    document.addEventListener("relay:rooms-muted", (event) => {
+        const form = panel.querySelector("form[data-mute-form]");
+        const roomId = panel.querySelector(".details__inner")?.dataset.roomId;
+        const { rooms, muted } = event.detail || {};
+        if (form && roomId && Array.isArray(rooms) && rooms.includes(roomId)) showMuted(form, !!muted);
+    });
+
     function notify(text) {
         let note = panel.querySelector(".details__error");
         if (!note) {

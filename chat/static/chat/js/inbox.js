@@ -102,8 +102,10 @@
     function setMuted(link, muted, { retitle = true } = {}) {
         link.dataset.muted = muted ? "true" : "false";
         link.classList.toggle("room-link--muted", muted);
+        // The icon is in the row only while muted (thousands of rows).
         const state = link.querySelector(".room-link__muted-state");
-        if (state) state.hidden = !muted;
+        if (muted && !state) link.querySelector(".room-link__badges")?.prepend(mutedState());
+        else if (!muted && state) state.remove();
         setUnread(link, Number(link.dataset.unread || 0), { retitle });
     }
 
@@ -202,6 +204,12 @@
         return svg;
     }
 
+    function mutedState() {
+        const state = el("span", "room-link__muted-state");
+        state.append(bellOffIcon(), el("span", "visually-hidden", "Muted. "));
+        return state;
+    }
+
     // Mirrors the room row in chat/templates/chat/chat.html.
     function buildRoomItem(room) {
         const link = el("a", "room-link");
@@ -227,9 +235,6 @@
         text.append(el("span", "room-link__title"), el("span", "room-link__preview"));
         const meta = el("span", "room-link__meta");
         const badges = el("span", "room-link__badges");
-        const mutedState = el("span", "room-link__muted-state");
-        mutedState.hidden = true;
-        mutedState.append(bellOffIcon(), el("span", "visually-hidden", "Muted. "));
         const at = el("span", "badge room-link__mentions");
         at.hidden = true;
         at.append(el("span", null, "@"));
@@ -245,7 +250,7 @@
         const count = el("span", null, "0");
         count.dataset.unreadCount = "";
         badge.append(count);
-        badges.append(mutedState, at, " ", badge);
+        badges.append(at, " ", badge);
         meta.append(el("time", "room-link__time"), badges);
         link.append(wrap, text, meta);
 
@@ -568,6 +573,16 @@
                 }
             } else if (data.type === "room_refresh") {
                 refreshRoom(typeof data.room === "string" ? data.room : data.room?.id);
+            } else if (data.type === "rooms_muted") {
+                // You muted or unmuted chats (Details or Settings, any tab).
+                const muted = data.muted === true;
+                const rooms = Array.isArray(data.rooms) ? data.rooms.filter((id) => typeof id === "string") : [];
+                for (const roomId of rooms) {
+                    const link = findLink(roomId);
+                    if (link && isMuted(link) !== muted) setMuted(link, muted, { retitle: false });
+                }
+                renderTitle();
+                document.dispatchEvent(new CustomEvent("relay:rooms-muted", { detail: { rooms, muted } }));
             } else if (data.type === "notify") {
                 // notifications.js decides whether this tab shows it.
                 document.dispatchEvent(new CustomEvent("relay:notify", { detail: data }));

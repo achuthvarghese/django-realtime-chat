@@ -993,7 +993,6 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
 /* Muted chats: a dimmed row and a bell-off icon before the badges. The
    unread count is hidden (inbox.js); the "@" badge stays. Order unchanged. */
 .room-link__muted-state { display: inline-flex; align-items: center; color: color-mix(in srgb, var(--chrome-fg) 80%, transparent); }
-.room-link__muted-state[hidden] { display: none; }
 .room-link__muted { display: block; width: 12px; height: 12px; }
 .room-link--muted .room-link__title { color: color-mix(in srgb, var(--chrome-fg) 88%, transparent); font-weight: 500; }
 .room-link--muted .room-link__preview { opacity: 1; color: color-mix(in srgb, var(--chrome-fg) 85%, var(--chrome)); }
