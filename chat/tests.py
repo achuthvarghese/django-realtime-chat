@@ -3429,7 +3429,13 @@ class TestReactionSockets:
             {"type": "react", "id": str(message.id), "emoji": "sad", "on": True}
         )
         assert (await socket.receive_json_from())["type"] == "reactions_updated"
-        assert await inbox.receive_nothing(timeout=0.2)
+        # Only browser notifications (the message, then the reaction; P10d).
+        kinds = []
+        while not await inbox.receive_nothing(timeout=0.2):
+            frame = await inbox.receive_json_from()
+            assert frame["type"] == "notify"
+            kinds.append(frame["kind"])
+        assert kinds == ["direct", "reaction"]
         await self.close(socket, inbox)
 
 

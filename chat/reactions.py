@@ -11,7 +11,7 @@ import uuid
 
 from django.db import IntegrityError, transaction
 
-from chat import realtime
+from chat import notifications, realtime
 from chat.models import Message, Reaction, ReactionEmoji
 from chat.presenters import reactions_for_message
 from core import ratelimit
@@ -121,4 +121,6 @@ def set_reaction(user, room, message_id, emoji, on):
             realtime.broadcast_frame_after_commit(
                 room.id, frame, visible_to=audience(message, room)
             )
+            if on:
+                notifications.notify_reaction(message, user, emoji)
     return frame, changed
