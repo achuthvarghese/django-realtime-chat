@@ -70,7 +70,8 @@ also loads [demo data](./docs/demo-data.md): sign in as `maya` with password
 | Django | 5.2 LTS |
 | Channels / Daphne | 4.x |
 | Channel layer | In-memory by default, Redis when `REDIS_URL` is set |
-| Database | SQLite (any Django database works) |
+| Database | SQLite by default; PostgreSQL with `DATABASE_URL` |
+| Production | Docker image, Cloudflare Tunnel, release tags; see [deploy](./docs/deploy.md) |
 | Front end | Plain CSS and JavaScript, no build step |
 
 ## Documentation
@@ -78,13 +79,14 @@ also loads [demo data](./docs/demo-data.md): sign in as `maya` with password
 Start with the [documentation index](./docs/README.md).
 
 - [Setup](./docs/setup.md): local, Docker, environment variables, production notes
-- [Architecture](./docs/architecture.md): how the pieces fit together, security model
+- [Deploy](./docs/deploy.md): running Relay on a home server behind a Cloudflare Tunnel: install, releases, rollback, backups
+- [Architecture](./docs/architecture.md): how the pieces fit together, rate limits, health check, security model
 - [Screens and URLs](./docs/screens.md): every page and endpoint
 - [WebSocket protocol](./docs/websocket-protocol.md): room and inbox sockets
 - [Data model](./docs/data-model.md): rooms, messages, read state, presence, preferences
 - [Design system](./docs/design-system.md): Signal tokens, palettes, components
 - [Demo data](./docs/demo-data.md): sample users, chats and sign-in details
-- [Testing](./docs/testing.md): running the suite, CI
+- [Testing](./docs/testing.md): running the suite, Postgres and Redis runs, browser smoke test, CI
 - [Claude Code agents](./docs/agents.md): reviewer and builder agents, and how they work as a team
 - [Contributing](./CONTRIBUTING.md): branches, commits, checks, what to update
 - [Changelog](./CHANGELOG.md)
@@ -100,8 +102,12 @@ chat/               rooms, messages, chat screen, starting chats, history
 chat/channels/      ChatConsumer (one room) and InboxConsumer (presence, activity)
 chat/presence.py    online status, unread and mention counts
 chat/mentions.py    finding @username mentions in message text
-core/               design system, base template, home page, error pages
+core/               design system, base template, home page, error pages, health check, rate limits
 realtime_chat/      settings, URL and WebSocket routing, ASGI/WSGI
+Dockerfile          production image; Dockerfile.dev is the development image
+docker-compose*.yml development stack (docker-compose.yml) and production stack (docker-compose.prod.yml)
+scripts/            deploy.sh (release), backup.sh (database backups), healthcheck.py
+e2e/                browser smoke test (Playwright)
 docs/               documentation and screenshots
 .claude/agents/     Claude Code subagents (reviewers and builders)
 readme/             background notes on Channels and static files

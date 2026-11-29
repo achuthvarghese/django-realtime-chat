@@ -41,8 +41,8 @@ class TestThemeKeysStayInSync:
                 continue  # the default palette is defined on bare :root
             assert f'[data-palette="{palette.key}"]' in css
 
-    def test_inline_script_allows_every_option(self):
-        html = (CORE_DIR / "templates/core/base.html").read_text()
+    def test_init_script_allows_every_option(self):
+        html = (CORE_DIR / "static/core/js/theme-init.js").read_text()
         allowed = re.search(r"palette: \[(.*?)\]", html).group(1)
         assert {k.strip(' "') for k in allowed.split(",")} == theme.PALETTE_KEYS
 

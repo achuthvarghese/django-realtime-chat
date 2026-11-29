@@ -2365,9 +2365,11 @@ class TestBusyDatabase:
         from django.conf import settings
 
         db = settings.DATABASES["default"]
-        assert db["ENGINE"] == "django.db.backends.sqlite3"
-        assert db["OPTIONS"]["timeout"] == 20
+        if db["ENGINE"] != "django.db.backends.sqlite3":
+            pytest.skip("SQLite settings only")
+        assert db["OPTIONS"]["timeout"] == 5
         assert db["OPTIONS"]["transaction_mode"] == "IMMEDIATE"
+        assert "journal_mode=WAL" in db["OPTIONS"]["init_command"]
 
 
 @pytest.mark.django_db

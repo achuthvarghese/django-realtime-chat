@@ -3,6 +3,7 @@
 | Guide | What's in it |
 | --- | --- |
 | [Setup](./setup.md) | Local and Docker setup, environment variables, production notes |
+| [Deploy](./deploy.md) | Home server with Docker behind a Cloudflare Tunnel: install, releases, rollback, backups, Postgres, troubleshooting |
 | [Architecture](./architecture.md) | How the apps, views, sockets, database and channel layer fit together; security model |
 | [Screens and URLs](./screens.md) | Every page and endpoint and how it behaves |
 | [WebSocket protocol](./websocket-protocol.md) | Room and inbox sockets: connection rules, frames, close codes |

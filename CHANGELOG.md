@@ -3,6 +3,122 @@
 Changes are grouped by rework phase. Each phase lands as its own pull request
 into `master`.
 
+## Phase 11a: production release
+
+Relay can run on a server of your own: a production Docker image and compose
+file, a health check, release tags, backups and a step-by-step guide for a home
+server behind a Cloudflare Tunnel. Start with [deploy.md](./docs/deploy.md).
+Password reset by email is not in this phase. It comes later, with recovery
+codes or an authenticator app as options.
+
+### Added
+- [`docs/deploy.md`](./docs/deploy.md): the guide. Covers the tunnel hostname,
+  the env file, first install, releases, deploy, rollback, backups and restore,
+  Postgres, raising HSTS, the migration rule and troubleshooting.
+- `GET /healthz` (`core:healthz`): JSON `{"status", "version", "db", "redis"}`,
+  `200` when healthy and `503` otherwise. No login and no secrets. It is exempt
+  from the HTTPS redirect.
+- Release label: `RELAY_VERSION` (set by the image) shows in the Settings menu
+  and in `/healthz`. It reads `dev` outside the image.
+- Rate limits: sign-in, 5 failures in 15 minutes per account (the username is
+  normalised first) and 20 per client address; the admin sign-in shares the same
+  counters. Refusals give the same message as a wrong password. Sign-up, 10
+  attempts an hour per client address (HTTP `429`). Socket writes
+  (`save_message`, `edit_message`, `delete_message`, `clear_room`), 20 in 10
+  seconds per user. A refused write gets a `429` error frame, "Slow down", and a
+  socket that keeps flooding closes with `4429`; the page waits 10 seconds
+  before it reconnects. Details in
+  [architecture.md](./docs/architecture.md#rate-limits).
+- `core/clientip.py`: the client address comes from `REMOTE_ADDR`, or from
+  `CF-Connecting-IP` when `RELAY_TRUST_CLOUDFLARE=true` and the peer is in
+  `RELAY_TRUSTED_PROXIES` (default loopback and `172.16.0.0/12`). `X-Forwarded-For`
+  is never used.
+- `RELAY_TRUSTED_PROXIES` and `RELAY_HEALTH_HOST` (the `Host` header for the
+  health check). `DJANGO_CSP` replaces the built-in Content-Security-Policy.
+- Content-Security-Policy outside debug: scripts, styles, fonts, images and
+  connections are limited to the site, plus Google Fonts and WebSockets. The
+  templates' inline scripts moved to static files.
+- `/healthz` answers are cached for 5 seconds per process.
+- Containers in `docker-compose.prod.yml` run read-only, with all capabilities
+  dropped and `no-new-privileges`. Redis reads its password from a config file
+  in memory, not from the command line.
+- `scripts/deploy.sh` runs `manage.py check --deploy` in the new image before it
+  switches anything; errors stop the deploy.
+- Production settings. Read from the environment: `DJANGO_SECURE_HSTS_SECONDS`
+  (default 3600), `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS`,
+  `DJANGO_SECURE_SSL_REDIRECT` (default on), `DJANGO_ADMIN_PATH` (default
+  `admin/`) and `DJANGO_SESSION_COOKIE_AGE`. Fixed: `SECURE_REFERRER_POLICY`
+  is `same-origin`. Logs go to standard output.
+- System checks (`core/checks.py`): `relay.E001` for `*` in `ALLOWED_HOSTS`,
+  `relay.E002` for an empty `ALLOWED_HOSTS`, `relay.W001` for empty
+  `CSRF_TRUSTED_ORIGINS`, and `relay.W002` (in `check --deploy`) when
+  `RELAY_TRUST_CLOUDFLARE` is off.
+- Postgres: set `DATABASE_URL=postgres://…` to use it instead of SQLite.
+  `DJANGO_CONN_MAX_AGE` sets how long connections are kept (default 0: a new
+  connection per request).
+- `Dockerfile`: the production image. Multi-stage, runs as a non-root user,
+  serves static files with WhiteNoise (`collectstatic` runs at build), has a
+  `HEALTHCHECK` on `/healthz`, and takes `ARG RELAY_VERSION`.
+- `Dockerfile.dev`: the development image that `docker-compose.yml` builds.
+- `docker-compose.prod.yml`: the `app` container (published only on
+  `127.0.0.1:8000` for the tunnel), a one-shot `migrate`, `redis` with a
+  password and append-only file, and an optional `postgres` service (profile
+  `postgres`). `.env.example` lists every variable.
+- `scripts/deploy.sh <version>`: pulls the image, runs migrations, starts the
+  stack and waits for `/healthz`. `scripts/backup.sh`: SQLite online backup or
+  `pg_dump`, with pruning. `scripts/healthcheck.py`: the container health check.
+- `release.yml`: on `vX.Y.Z` tags, runs the checks, pushes
+  `ghcr.io/<owner>/relay:X.Y.Z` (and `:latest` for a final release), and creates
+  the GitHub Release from the matching CHANGELOG section.
+- CI: a `test_postgres` job (the suite on PostgreSQL 17), an `e2e_smoke` job
+  (one Playwright test: sign in, send, and a second user receives it), a
+  `docker_smoke` job (builds the production image and runs it read-only, as a
+  non-root user, and checks `/healthz`), a `pip_audit` job, and a Redis service
+  for the channel-layer regression test. `.github/workflows/audit.yml` runs
+  `pip-audit` on both requirement files every week.
+- `core/test_production.py` and `conftest.py` (clears the cache around each
+  test).
+
+### Changed
+- Agent models (each agent file has a `model:` line): Opus for `idea-planner`,
+  `security-auditor` and the orchestrator; Haiku for `docs-writer`; Sonnet for
+  every other agent, including the builders `backend-dev`, `frontend-dev` and
+  `devops-dev`. Before, every agent used the model of the session that called it.
+- `CLAUDE.md`: two new rules. **Keep replies short** (tables and key results,
+  detail only when asked). **Save tokens** (one fresh orchestrator session per
+  phase; reviewers chosen to fit the change; re-checks cover only what was
+  fixed; agents run on the model in their file).
+- SQLite: `timeout` is 5 seconds (was 20), and the connection runs in WAL mode
+  with `synchronous=NORMAL`. Existing database files switch to WAL on first use.
+- Redis: the channel layer and the cache use a 10-second socket timeout
+  (`REDIS_SOCKET_TIMEOUT`). Without `REDIS_URL`, rate limits and the health
+  check's cache are per process.
+- `seed_demo` refuses to run when `DJANGO_DEBUG` is off (`--if-debug` exits
+  quietly instead).
+- Outside debug mode: HTTPS redirect, HSTS (1 hour by default, set with
+  `DJANGO_SECURE_HSTS_SECONDS`) and `SECURE_REFERRER_POLICY`. Static files are
+  hashed and compressed by WhiteNoise.
+- The Django admin is at `DJANGO_ADMIN_PATH` (default `admin/`).
+- `docker-compose.yml` builds `Dockerfile.dev`, not the production image.
+- Pinned runtime dependencies (`Django~=5.2.19`, `channels~=4.3.2`,
+  `daphne~=4.2.3`, `channels-redis~=4.3.0`, `redis~=8.2.0`, `whitenoise~=6.12.0`,
+  `psycopg[binary]~=3.3.9`). Dev tools: `black>=26,<27`, `pytest>=9,<10`,
+  `pip-audit`.
+- The Settings menu shows the release.
+
+### Fixed
+- With `REDIS_URL` set, an idle room socket could fail with a Redis
+  `TimeoutError` after about 5 seconds. redis-py 8 times reads out at 5 seconds
+  by default, the same as the channel layer's blocking pop. The socket timeout
+  is now 10 seconds, with a regression test.
+- Sign-in and sign-up had no limit on password guesses or account creation.
+  They are now rate limited (see Added).
+- A flood of write frames on one socket, or across several sockets, had no
+  limit. Write frames are now limited per user.
+
+### Removed
+- None.
+
 ## Phase 10d: notifications and mute
 
 Mute a chat to quiet it, and get desktop browser notifications while Relay

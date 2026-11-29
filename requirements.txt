@@ -1,4 +1,10 @@
-Django>=5.2,<5.3
-channels>=4.2,<5
-daphne>=4.1,<5
-channels-redis>=4.2,<5
+# Runtime dependencies. Compatible-release pins: patch updates only, so an
+# image rebuilt from the same file stays predictable. Raise them on purpose
+# (pip-audit in CI flags known vulnerabilities).
+Django~=5.2.19
+channels~=4.3.2
+daphne~=4.2.3
+channels-redis~=4.3.0
+redis~=8.2.0
+whitenoise~=6.12.0
+psycopg[binary]~=3.3.9

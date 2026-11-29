@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.urls import reverse
 
 from core import theme
@@ -32,3 +33,8 @@ def ui(request):
             "densities": theme.DENSITIES,
         }
     }
+
+
+def release(request):
+    """The running release (RELAY_VERSION, `dev` outside the image)."""
+    return {"relay_version": settings.RELAY_VERSION}

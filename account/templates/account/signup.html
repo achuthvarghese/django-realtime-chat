@@ -21,7 +21,7 @@
                 {% for palette in ui.palettes %}
                 <label class="palette-chip" title="{{ palette.name }}">
                     <input type="radio" name="signup_palette" data-axis="palette" value="{{ palette.key }}" {% if palette.key == ui.palette %}checked{% endif %}>
-                    <span class="palette-chip__colors" aria-hidden="true"><i style="background:{{ palette.sidebar }}"></i><i style="background:{{ palette.accent }}"></i><i style="background:{{ palette.mine }}"></i></span>
+                    <span class="palette-chip__colors" aria-hidden="true"><i data-p="{{ palette.key }}" data-c="sidebar"></i><i data-p="{{ palette.key }}" data-c="accent"></i><i data-p="{{ palette.key }}" data-c="mine"></i></span>
                     <span class="visually-hidden">{{ palette.name }}</span>
                 </label>
                 {% endfor %}

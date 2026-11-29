@@ -6,6 +6,7 @@ from django.contrib.auth.password_validation import (
     validate_password,
 )
 
+from account import throttle
 from account.usernames import HELP_TEXT as USERNAME_HELP
 from account.usernames import MAX_LENGTH as USERNAME_MAX
 from account.usernames import tidy, validate_username
@@ -75,9 +76,19 @@ class UserLoginForm(BaseForm):
         password = self.cleaned_data.get("password")
 
         if username and password:
-            self.user = authenticate(self.request, username=username, password=password)
+            if throttle.is_blocked(self.request, username):
+                # Too many recent failures for this name or address: refuse
+                # without checking the password, with the usual message.
+                self.user = None
+            else:
+                self.user = authenticate(
+                    self.request, username=username, password=password
+                )
+                if self.user is None:
+                    throttle.record_failure(self.request, username)
             if self.user is None:
-                # Same message whether the username or the password is wrong.
+                # Same message whether the username or the password is wrong,
+                # or the sign-in is throttled.
                 self.add_error(
                     "password", forms.ValidationError("Please check your credentials.")
                 )

@@ -36,7 +36,7 @@ flowchart LR
 
 | App | Responsibility | Key files |
 | --- | --- | --- |
-| `core` | Design system, base template, theme options, home page, error pages, style guide, the shared rate limit | `theme.py`, `context_processors.py`, `ratelimit.py`, `static/core/`, `templates/core/` |
+| `core` | Design system, base template, theme options, home page, error pages, style guide, the shared rate limit, the health check, deployment checks | `theme.py`, `context_processors.py`, `ratelimit.py`, `clientip.py`, `checks.py`, `views.py` (`healthz`), `static/core/`, `templates/core/` |
 | `account` | Sign in, create account, sign out, settings, saved appearance | `forms.py`, `views.py`, `models.py` (`Preference`) |
 | `chat` | Rooms, messages, chat screen, starting chats, history, presence, unread | `models.py`, `views.py`, `services.py`, `presenters.py`, `presence.py`, `channels/consumers.py` |
 | `realtime_chat` | Settings, URL and WebSocket routing, ASGI/WSGI entry points | `settings.py`, `urls.py`, `asgi.py` |
@@ -225,7 +225,7 @@ Django cache: it returns `True` and records the event when fewer than
 recorded. Read and write aren't atomic, so racing callers can slip a few
 over. Keys: `react:<user>` (10 per 5 s), `notify:<recipient>:<sender>` (3 per
 60 s), `notify:<recipient>` (10 per 60 s), `notify-react:<reactor>:<message>:<emoji>`
-(1 per 300 s).
+(1 per 300 s). The other limits are in [Rate limits](#rate-limits).
 
 In the browser:
 
@@ -263,11 +263,93 @@ a room with them gets a `presence` frame. Because this lives in the database,
 it works across several Daphne processes, and connections from a crashed
 process simply expire.
 
+## Rate limits
+
+All limits use `core/ratelimit.py` and the Django cache. `hit(key, limit,
+window)` counts and refuses in one call. Sign-in uses two steps instead:
+`exceeded(key, limit, window)` checks without counting, and `record(key,
+window)` counts one event. Only failed sign-ins are recorded, so successful
+ones never count against the user.
+
+| Limit | Key | Code |
+| --- | --- | --- |
+| Failed sign-ins, 5 per 15 minutes per account | `login:user:<normalised username>` | `account/throttle.py` (used by `UserLoginForm` and the admin login, `account/admin.py`) |
+| Failed sign-ins, 20 per 15 minutes per client address | `login:ip:<client address>` | `account/throttle.py` |
+| Sign-up attempts, 10 per hour | `signup:<client address>` (every POST counts) | `account/views.py: user_signup` |
+| Write frames, 20 per 10 seconds | `ws:write:<user id>` (all of the user's sockets) | `chat/channels/consumers.py: allow_write` |
+
+A refused write frame gets a `429` error frame. A socket that sends 20 refused
+write frames without an accepted one in between is closed with `4429`. A
+refused sign-in shows the same message as a wrong password, and a refused
+sign-up gets HTTP `429` with the form.
+
+Sign-in counts failures only. The username is normalised first (trimmed, lower
+case, runs of spaces or underscores merged into one underscore), so spelling
+variants share one counter. The admin sign-in form uses the same counters.
+
+The client address comes from `core/clientip.py: client_ip`. Behind the
+Cloudflare Tunnel the peer address is the tunnel, so the visitor's address is
+in `CF-Connecting-IP`. That header is believed only when `RELAY_TRUST_CLOUDFLARE`
+is on **and** the connecting peer is in `RELAY_TRUSTED_PROXIES` (default
+loopback and `172.16.0.0/12`). Anyone else can send the header. A malformed
+value falls back to the peer address. `X-Forwarded-For` is never read.
+
+**Redis timeout.** With `REDIS_URL` set, the channel layer and the cache both
+use `socket_timeout` 10 seconds (`REDIS_SOCKET_TIMEOUT`). The channel layer
+waits up to 5 seconds on each blocking pop, and redis-py 8 times out a read at
+5 seconds by default. An idle socket could then fail with `TimeoutError`. Keep
+the socket timeout above the blocking pop when you change either.
+
+## Health check
+
+`GET /healthz` (`core/views.py: healthz`, no trailing slash) answers for the
+container, the tunnel and monitoring. It needs no login and returns no secrets:
+
+```json
+{"status": "ok", "version": "1.2.3", "db": "ok", "redis": "ok"}
+```
+
+- The answer is cached for 5 seconds per process (`HEALTH_CACHE_SECONDS`), so
+  polling can't load the database or Redis. A failed check shows within 5 seconds.
+- `version` is `RELAY_VERSION` (`dev` outside the image).
+- `db` is `ok` or `error` after `SELECT 1`.
+- `redis` is `disabled` when `REDIS_URL` is unset, otherwise `ok` or `error`
+  after a `PING` with a 2-second timeout.
+- `status` is `ok` unless `db` or `redis` is `error`. The response is `200`
+  when `status` is `ok` and `503` otherwise. It is sent with `Cache-Control:
+  no-store`.
+
+The path is exempt from the HTTPS redirect (`SECURE_REDIRECT_EXEMPT`), so it
+answers over plain HTTP on the server. Django still checks the `Host` header
+against `ALLOWED_HOSTS`. The Docker `HEALTHCHECK` and `scripts/deploy.sh` send
+`RELAY_HEALTH_HOST` when it is set, otherwise the first allowed host. See [deploy.md](./deploy.md#healthz-returns-400-or-the-wrong-host).
+
+## Deployment checks and HTTPS
+
+Outside debug mode, `settings.py` turns on HTTPS hardening: secure session and
+CSRF cookies, `SECURE_PROXY_SSL_HEADER` (`X-Forwarded-Proto: https`), HSTS from
+`DJANGO_SECURE_HSTS_SECONDS`, HTTP to HTTPS redirect from
+`DJANGO_SECURE_SSL_REDIRECT`, `same-origin` referrers, `nosniff` and a
+Content-Security-Policy (`core/middleware.py`; replace it with `DJANGO_CSP`).
+The policy allows Google Fonts and nothing else outside the site. The templates
+have no inline scripts; their scripts are static files.
+
+Relay's system checks (`core/checks.py`) report `*` or an empty `ALLOWED_HOSTS`
+as errors, and an empty `CSRF_TRUSTED_ORIGINS` as a warning. `check --deploy`
+also warns (`relay.W002`) when `RELAY_TRUST_CLOUDFLARE` is off, because every
+visitor then shares one address for the address-based limits. The admin lives at
+`DJANGO_ADMIN_PATH`. Logs go to stdout. The full list of variables is in
+[setup.md](./setup.md#environment-variables).
+
 ## Security model
 
 | Concern | Where it's handled |
 | --- | --- |
 | Signed-in only | `login_required` on views; consumers close with `4401` for anonymous users |
+| Brute force and flooding | Sign-in (5 per account, 20 per address), sign-up (10 per hour per address) and socket writes (20 per 10 seconds per user) are rate limited; see [Rate limits](#rate-limits). Refusals use the same messages as ordinary errors |
+| Client address | `REMOTE_ADDR`, or `CF-Connecting-IP` only when `RELAY_TRUST_CLOUDFLARE` is on and the peer is in `RELAY_TRUSTED_PROXIES`. `X-Forwarded-For` is never trusted |
+| Browser scripts and styles | A Content-Security-Policy header limits scripts, styles, fonts and connections to the site (plus Google Fonts and WebSockets) |
+| Transport | Outside debug: HTTPS redirect, HSTS, secure cookies; see [Deployment checks and HTTPS](#deployment-checks-and-https) |
 | Room membership | Views look rooms up through `request.user.rooms`; `ChatConsumer` checks membership on connect **and on every frame**, and removal or deletion closes open sockets (`4403`/`4404`). On connect it joins the room group before checking, so a removal can't slip between the two |
 | Message visibility | Room events about messages carry the ids of the people allowed to see them (`visible_to`); each socket drops the frame unless its user is listed. People who cleared their history, joined later or were just removed don't get the text. See [websocket-protocol.md](./websocket-protocol.md#who-gets-room-frames) |
 | Group permissions | `chat/groups.py` checks admin rights server-side for rename, remove, admin changes and delete; the panel only hides controls |
@@ -310,5 +392,12 @@ each with a system-font fallback. See [design-system.md](./design-system.md).
 - The `react` rate limit lives in the Django cache. With `REDIS_URL` set the
   cache is Redis, shared by every process, so each user has one window;
   without it the cache is in-memory per process (see
-  [setup.md](./setup.md#production-notes)). The notification limits use the
-  same cache and need Redis in the same way.
+  [setup.md](./setup.md#production-notes)). The notification limits, the
+  sign-in and sign-up limits and the socket write limit use the same cache and
+  need Redis in the same way.
+- Redis socket timeout is 10 seconds for the channel layer and the cache (see
+  [Rate limits](#rate-limits)).
+- The production stack in [deploy.md](./deploy.md) runs one `app` container
+  with Redis beside it. `docker-compose.prod.yml` does not set up several app
+  containers; running more would need changes to the published port and the
+  database, and is not tested.

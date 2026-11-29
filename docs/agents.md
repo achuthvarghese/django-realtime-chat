@@ -57,7 +57,9 @@ commit still goes out under the wrong author, the builder doesn't
 force-push: it tells the orchestrator, which re-authors the commit when it
 merges the branch into the phase branch.
 
-All eleven use the same model as the session that calls them.
+Models (set in each agent's `model:` line): Opus for `idea-planner` and
+`security-auditor` (and the orchestrator); Haiku for `docs-writer`; Sonnet
+for everyone else, including the three builder sub sessions.
 
 ## Team workflow
 

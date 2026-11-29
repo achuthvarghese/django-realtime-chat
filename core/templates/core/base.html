@@ -12,23 +12,7 @@
     <title>{% block title %}{{ title|default:"Relay" }}{% endblock %} · Relay</title>
 
     {# Apply the theme saved on this device before first paint. #}
-    <script>
-        (function () {
-            var root = document.documentElement;
-            if (root.dataset.themeSource === "server") return;
-            var allowed = {
-                palette: ["graphite", "midnight", "slate", "plum", "moss", "paper"],
-                mode: ["light", "dark", "system"],
-                density: ["compact", "comfortable"]
-            };
-            try {
-                Object.keys(allowed).forEach(function (axis) {
-                    var value = localStorage.getItem("relay." + axis);
-                    if (value && allowed[axis].indexOf(value) !== -1) root.dataset[axis] = value;
-                });
-            } catch (e) {}
-        })();
-    </script>
+    <script src="{% static 'core/js/theme-init.js' %}"></script>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

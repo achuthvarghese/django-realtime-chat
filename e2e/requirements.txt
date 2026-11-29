@@ -1,0 +1,3 @@
+# Browser smoke test dependency (Playwright); the browser itself is
+# installed in CI with `playwright install --with-deps chromium`.
+playwright>=1.50,<2

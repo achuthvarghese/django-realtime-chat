@@ -482,3 +482,23 @@ img, svg { max-width: 100%; }
 .error-page .msg:hover { background: transparent; }
 .error-page .msg__name { color: var(--chrome-strong); }
 .error-page .msg__time { color: color-mix(in srgb, var(--chrome-fg) 70%, transparent); }
+
+/* Palette preview swatches (CSP forbids inline style attributes). Keep in sync with core/theme.py. */
+i[data-p="graphite"][data-c="sidebar"] { background: #16181d; }
+i[data-p="graphite"][data-c="accent"] { background: #ff5a36; }
+i[data-p="graphite"][data-c="mine"] { background: #2ec4a6; }
+i[data-p="midnight"][data-c="sidebar"] { background: #121a2b; }
+i[data-p="midnight"][data-c="accent"] { background: #f5a524; }
+i[data-p="midnight"][data-c="mine"] { background: #7c9cff; }
+i[data-p="slate"][data-c="sidebar"] { background: #1c2430; }
+i[data-p="slate"][data-c="accent"] { background: #3d7bff; }
+i[data-p="slate"][data-c="mine"] { background: #22c3a6; }
+i[data-p="plum"][data-c="sidebar"] { background: #2a1630; }
+i[data-p="plum"][data-c="accent"] { background: #ff4f8b; }
+i[data-p="plum"][data-c="mine"] { background: #ffb547; }
+i[data-p="moss"][data-c="sidebar"] { background: #17241e; }
+i[data-p="moss"][data-c="accent"] { background: #ff7a2f; }
+i[data-p="moss"][data-c="mine"] { background: #7bd88f; }
+i[data-p="paper"][data-c="sidebar"] { background: #eceef2; }
+i[data-p="paper"][data-c="accent"] { background: #e5484d; }
+i[data-p="paper"][data-c="mine"] { background: #2f6fde; }
