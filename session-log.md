@@ -15,6 +15,9 @@
 - This `claude-memory` branch keeps session records; never merge it.
   **Update it after every merged PR** with the phase's notes, reports,
   screenshots and mockups, and this log.
+- Don't wait for the user after a usage limit: schedule a check-in just
+  after the reset time and resume every stopped agent and session.
+- Reply in English, even when the user writes in another language.
 
 ## Pull request history
 
@@ -42,6 +45,7 @@
 | #24 | dev-replies | Phase 10a: replies (first phase with builder sub sessions) |
 | #25 | dev-reactions | Phase 10b: reactions |
 | #26 | dev-mentions | Phase 10c: mentions |
+| #27 | dev-notifications-mute | Phase 10d: notifications and mute |
 
 ## Key decisions
 
@@ -101,29 +105,33 @@
 
 ## Roadmap
 
-- P10d `dev-notifications-mute` (mute in Details + Settings list with Unmute selected, Settings → Notifications, browser notifications with 'Show message text', reaction notifications on by default, notification rate limit); P10e command palette. (Old P10c line follows:) (+ mute,
-  Settings → Notifications; notifications need HTTPS); P10d
-  `dev-command-palette` (⌘K, search, `/clear` `/invite` `/leave` `/me`).
-- P11a `dev-reading-aids` (new-messages line, jump to latest, drafts);
-  P11b `dev-seen-by` (+ Settings → Privacy); P11c `dev-shortcuts-help`;
-  P11d `dev-group-colours` (8 preset colours).
-- Kept in mind: hide direct chats, rate limits, password reset, browser
-  tests in CI, production deploy, hardening.
-- Deferred from 9c: editing/deleting your own messages after clearing
-  history (user: decide later); day dividers at midnight in an open chat;
-  room-check timing edge cases (re-review items 3, 4, 7); live-region
-  "Added to X"; 44 px phone back button; per-user unread counter at very
-  large volumes; retake README screenshots (times now "9:41", no gone
-  pane shot).
-- Deferred from 10a: four-action bar grouping/wrap (P10b), `?around=<id>`
-  history for one-request jumps, per-user variant sends for split replies,
-  lighter quote on touch, retake README screenshots with replies.
-- Deferred from 10b: smaller reactions_updated frames (delta / people map),
-  near-bottom stick-to-newest snap on reactions, channels_redis 4.3 +
-  redis-py 8.2 TimeoutError with REDIS_URL (pre-existing; check before
-  production Redis), README screenshots with reactions.
-- Deferred from 10c: autocomplete in the inline edit box, clearing counts
-  across tabs, .badge contrast in Slate/Paper, README screenshots.
+Decided after P10d (29 Nov 2026):
+1. **Production readiness and release process** (next, being planned):
+   release tags `vX.Y.Z` on master → GitHub Release → CI-built Docker image
+   (recommended over a production branch); hardening (rate limits on login,
+   sign-up and messages; Redis timeout bug; SQLite backups; static files;
+   logging; health check with version; browser tests in CI); then deploy.
+2. **Password reset** (needs an email provider).
+3. P10e command palette (⌘K, search, `/clear` `/invite` `/leave` `/me`).
+4. P11 polish: shortcuts help, group colours (8 presets), and the "worth
+   doing" backlog (badge/preview contrast in Slate/Paper, clearing counts
+   across tabs, 44 px phone back button, mute without JS, README shots).
+5. "Calm and private" series: C1 catch-up (new-messages line, jump to
+   latest, drafts, "What you missed"), C2 quiet hours and "send when
+   they're available", C3 whispers (visible to chosen members, using
+   `visible_for`), C4 privacy (optional read receipts, Settings → Privacy),
+   C5 guest drop-in rooms (link, random name, expiry).
+- Open decision: editing/deleting your own messages after clearing history
+  (user: decide later).
+- Deferred from 10d: bulk rate-limit calls and piggybacking notify on
+  `inbox.message` (49-mention case), `room_summaries_for_users` ~670 ms with
+  50 people, notify_inboxes one send per member, closing notifications for
+  deletes in rooms not open in that tab, plain preview contrast in Paper
+  light (4.15:1).
+- Older deferred polish (9c–10c): day dividers at midnight, room-check
+  timing edge cases, "Added to X" live region, `?around=<id>` history,
+  reaction delta frames, edit-box autocomplete, near-bottom snap on
+  reactions.
 
 ## Open questions for the user
 
