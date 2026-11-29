@@ -132,7 +132,7 @@
     });
 
     // Mute toggle: in place with JSON. The room row follows through the
-    // room_refresh frame the server sends to all your tabs.
+    // rooms_muted frame the server sends to all your tabs.
     function showMuted(form, muted) {
         const field = form.querySelector('input[name="muted"]');
         if (field) field.value = muted ? "0" : "1"; // the next press does the opposite
