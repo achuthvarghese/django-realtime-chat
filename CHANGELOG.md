@@ -3,6 +3,27 @@
 Changes are grouped by rework phase. Each phase lands as its own pull request
 into `master`.
 
+## v1.1.0 (2026-11-30)
+
+Adds account recovery with recovery codes and fixes the release pipeline. The
+v1.0.0 release run was cancelled after a test hung for six hours, so no v1.0.0
+image was published; v1.1.0 is the first release image.
+
+### Added
+- Recovery codes (Phase 12a): turn them on in Settings → Security and use one
+  on the sign-in page under "Forgot password?" to set a new password, without
+  email. Operators can also reset a password with `manage.py reset_password`.
+
+### Fixed
+- Tests: every WebSocket test connection is closed after its test (root
+  `conftest.py`). A few tests left rejected connections open, and about one run
+  in eight then stalled the next socket test.
+- CI: a hung test now fails after 120 seconds with a stack dump
+  (`pytest-timeout`), and every job has a time limit (20 minutes for checks,
+  30 for the release).
+- Release workflow: when a GitHub Release for the tag already exists (made by
+  hand), the workflow updates its title and notes instead of failing.
+
 ## Phase 12a: recovery codes
 
 Forgot your password? Recovery codes let you set a new one yourself, without an
