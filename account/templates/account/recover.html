@@ -9,6 +9,7 @@
     {% for error in form.non_field_errors %}<p class="notice notice--error" role="alert">{{ error }}</p>{% endfor %}
     {% include "account/partials/field.html" with field=form.username %}
     {% include "account/partials/field.html" with field=form.code %}
+    <span class="field__hint auth__code-hint">Like abcde-23456</span>
     {% include "account/partials/field.html" with field=form.new_password1 %}
     {% include "account/partials/field.html" with field=form.new_password2 %}
     <button class="btn btn--primary btn--block" type="submit">Reset password</button>

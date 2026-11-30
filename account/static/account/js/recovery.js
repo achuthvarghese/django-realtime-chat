@@ -50,11 +50,15 @@
     const username = panel.getAttribute("data-username") || "";
     let statusTimer = null;
 
+    // Move focus to the heading so the warning and codes are announced.
+    const heading = panel.querySelector("[data-recovery-heading]");
+    if (heading) heading.focus();
+
     function say(text) {
         if (!status) return;
         status.textContent = text;
         window.clearTimeout(statusTimer);
-        statusTimer = window.setTimeout(() => { status.textContent = ""; }, 4000);
+        statusTimer = window.setTimeout(() => { status.textContent = ""; }, 8000);
     }
 
     function codes() {

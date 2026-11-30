@@ -61,6 +61,8 @@
 .auth__form .btn--primary { margin-top: var(--space-2); min-height: 42px; }
 .auth__alt { font-size: var(--text-sm); text-align: center; color: var(--chrome-fg); }
 .auth__help { font-size: var(--text-sm); color: var(--chrome-fg); }
+.auth__code-hint { margin-top: calc(var(--space-2) * -1); }
+.field__errors { margin: 0; padding-left: var(--space-4); }
 .auth__forgot { align-self: flex-end; font-size: var(--text-sm); color: var(--chrome-fg); }
 .auth__forgot:hover { color: var(--chrome-strong); }
 @media (pointer: coarse) {
