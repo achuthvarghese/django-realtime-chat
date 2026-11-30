@@ -224,7 +224,7 @@ class RecoverForm(BaseForm):
         widget=text_input("username", autocapitalize="none", autofocus=True),
     )
     code = forms.CharField(
-        label="Recovery or authenticator code",
+        label="Recovery code",
         max_length=64,
         widget=text_input(
             "one-time-code",

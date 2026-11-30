@@ -6,6 +6,7 @@ from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
+from django.utils.crypto import constant_time_compare
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
@@ -86,6 +87,8 @@ def _begin_two_step(request, user):
     request.session.cycle_key()
     request.session[PENDING_KEY] = {
         "user": user.pk,
+        # Ties the pending step to this password: a reset in between ends it.
+        "auth": user.get_session_auth_hash(),
         "at": time.time(),
         "next": _safe_next(request),
     }
@@ -101,6 +104,10 @@ def _pending(request):
     user = None
     if time.time() - stored.get("at", 0) <= PENDING_TTL:
         user = User.objects.filter(pk=stored.get("user"), is_active=True).first()
+    if user is not None and not constant_time_compare(
+        stored.get("auth", ""), user.get_session_auth_hash()
+    ):
+        user = None
     if user is None:
         request.session.pop(PENDING_KEY, None)
         return None, None
@@ -488,18 +495,6 @@ def sign_out_others(request):
 RECOVER_FAILED = "That username and code don't match."
 
 
-def _recover_user(username, code):
-    """The user a recovery or authenticator code belongs to, with the code
-    used up; else None. A 6-digit code is an authenticator code (2FA stays
-    on); anything else is a recovery code."""
-    if totp.looks_like_code(code):
-        user = User.objects.filter(
-            username__iexact=tidy(username or ""), is_active=True
-        ).first()
-        return user if user is not None and totp.verify(user, code) else None
-    return recovery.verify_and_consume(username, code)
-
-
 @sensitive_post_parameters()
 @never_cache
 def recover(request):
@@ -531,7 +526,7 @@ def recover(request):
         return page(form, status=429)
 
     with sessions.handling_revocation(), transaction.atomic():
-        user = _recover_user(data["username"], data["code"])
+        user = recovery.verify_and_consume(data["username"], data["code"])
         if user is not None:
             user.set_password(data["new_password1"])
             user.save(update_fields=["password"])

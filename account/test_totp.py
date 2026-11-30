@@ -290,6 +290,15 @@ class TestTwoStepSignIn:
         assert "_auth_user_id" not in client.session
         assert "Sign-in timed out. Please start again." in msgs(response)
 
+    def test_password_reset_ends_pending_step(self, client, user):
+        secret = enable(user)
+        login_post(client)
+        user.set_password("An0ther-Passw0rd!")
+        user.save()
+        response = verify_post(client, code_for(secret))
+        assert response.url == reverse("account:login")
+        assert "_auth_user_id" not in client.session
+
     def test_cancel(self, client, user):
         enable(user)
         login_post(client)
@@ -617,25 +626,14 @@ class TestRecover:
 
     def test_label(self, client):
         content = client.get(reverse("account:recover")).content.decode()
-        assert "Recovery or authenticator code" in content
+        assert "Recovery code" in content
+        assert "authenticator" not in content.lower()
 
-    def test_totp_code_resets_and_keeps_2fa(self, client, user):
+    def test_totp_code_alone_cannot_reset(self, client, user):
+        # An authenticator code is a second factor, not a replacement for
+        # the password: on its own it must not reset the password.
         secret = enable(user)
-        response = self.recover(client, code_for(secret))
-        assert response.status_code == 302
-        user.refresh_from_db()
-        assert user.check_password("An0ther-Passw0rd!")
-        assert totp.is_enabled(user)
-
-    def test_totp_code_replay(self, client, user):
-        secret = enable(user)
-        code = code_for(secret)
-        self.recover(client, code)
-        client.post(reverse("account:logout"))
-        assert self.recover(client, code).status_code == 200
-
-    def test_totp_code_for_user_without_2fa_fails(self, client, user):
-        assert self.recover(client, "123456").status_code == 200
+        assert self.recover(client, code_for(secret)).status_code == 200
         user.refresh_from_db()
         assert user.check_password(PASSWORD)
 
@@ -644,12 +642,6 @@ class TestRecover:
         codes = recovery.generate(user)
         assert self.recover(client, codes[0]).status_code == 302
         assert totp.is_enabled(user)
-
-    def test_wrong_totp_is_throttled(self, client, user):
-        enable(user)
-        for _ in range(5):
-            self.recover(client, "000000")
-        assert self.recover(client, "000000").status_code == 429
 
 
 @pytest.mark.django_db
