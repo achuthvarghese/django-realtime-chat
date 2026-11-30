@@ -171,4 +171,4 @@ Decided after P10d (29 Nov 2026):
 
 ## Releases
 - v1.0.0 tag (cfd8dce): release run cancelled (test hung 6 h); no image.
-- v1.1.0: first release image (recovery codes + hang fix); user tags after #31.
+- v1.1.0 (34aec55): released 2026-11-30, run 46349454619 success; image ghcr.io/achuthvarghese/relay:1.1.0; GitHub Release "Relay 1.1.0" with notes. Next for the user: deploy on the home server (docs/deploy.md).
