@@ -1,0 +1,17 @@
+{% extends "account/auth_base.html" %}
+{% block title %}Recover account{% endblock %}
+
+{% block panel %}
+<h1 class="auth__title">Get back in</h1>
+<p class="auth__help">Enter your username, one of your recovery codes, and a new password. No codes? Ask the person who runs this Relay to reset it.</p>
+<form class="auth__form" action="{% url 'account:recover' %}" method="post" novalidate>
+    {% csrf_token %}
+    {% for error in form.non_field_errors %}<p class="notice notice--error" role="alert">{{ error }}</p>{% endfor %}
+    {% include "account/partials/field.html" with field=form.username %}
+    {% include "account/partials/field.html" with field=form.code %}
+    {% include "account/partials/field.html" with field=form.new_password1 %}
+    {% include "account/partials/field.html" with field=form.new_password2 %}
+    <button class="btn btn--primary btn--block" type="submit">Reset password</button>
+</form>
+<p class="auth__alt"><a href="{% url 'account:login' %}">Back to sign in</a></p>
+{% endblock %}

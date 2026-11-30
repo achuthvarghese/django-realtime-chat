@@ -9,6 +9,7 @@
     {% for error in form.non_field_errors %}<p class="notice notice--error">{{ error }}</p>{% endfor %}
     {% include "account/partials/field.html" with field=form.username %}
     {% include "account/partials/field.html" with field=form.password %}
+    <a class="auth__forgot" href="{% url 'account:recover' %}">Forgot password?</a>
     <button class="btn btn--primary btn--block" type="submit">Sign in</button>
 </form>
 <p class="auth__alt">New here? <a href="{% url 'account:signup' %}">Create an account</a></p>
