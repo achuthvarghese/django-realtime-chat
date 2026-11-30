@@ -163,3 +163,9 @@
 @media (max-width: 480px) {
     .form-spine__fields { grid-template-columns: 1fr; }
 }
+
+.auth__cancel { margin-top: calc(var(--space-2) * -1); }
+.auth__cancel .btn--ghost { color: var(--chrome-strong); border-color: color-mix(in srgb, var(--chrome-fg) 35%, transparent); }
+@media (pointer: coarse) {
+    .auth__cancel .btn { min-height: 44px; }
+}

@@ -60,34 +60,44 @@
     {% endif %}
 </section>
 
-<section class="card settings__section" id="security-authenticator" aria-labelledby="security-authenticator-label">
-    <h2 id="security-authenticator-label">Authenticator app</h2>
+<section class="card settings__section" id="security-totp" aria-labelledby="security-totp-label">
+    <h2 id="security-totp-label">Authenticator app</h2>
     {% if totp.enabled %}
     <p class="settings__status-line">On since <time datetime="{{ totp.confirmed_at|date:'c' }}">{{ totp.confirmed_at|date:"j M Y" }}</time></p>
-    {% for error in totp_disable_form.non_field_errors %}<p class="notice notice--error" role="alert">{{ error }}</p>{% endfor %}
+    <p class="settings__hint">Signing in asks for a 6-digit code from your app. A recovery code works too.</p>
+    <div role="alert">{% for error in totp_disable_form.non_field_errors %}<p class="notice notice--error">{{ error }}</p>{% endfor %}</div>
     <form method="post" action="{% url 'account:totp_disable' %}" class="settings__form" novalidate>
         {% csrf_token %}
         {% include "account/partials/field.html" with field=totp_disable_form.password %}
         {% include "account/partials/field.html" with field=totp_disable_form.code %}
         <div><button class="btn btn--danger" type="submit">Turn off</button></div>
+        <p class="settings__hint">Needs your current password and a code from your app or a recovery code. Other devices are signed out.</p>
     </form>
     {% elif totp_setup %}
-    <div class="totp-setup">
-        <div class="totp-setup__qr">{{ totp_setup.qr_svg|safe }}</div>
-        <p><code data-totp-key>{{ totp_setup.secret_groups }}</code></p>
+    <p class="settings__hint">Scan the QR code with an authenticator app, or type the key in. Then enter the 6-digit code it shows to finish.</p>
+    <div class="totp-setup" data-totp-setup>
+        <div class="totp-qr" role="img" aria-label="QR code for the authenticator app">{{ totp_setup.qr_svg|safe }}</div>
+        <div class="totp-key">
+            <span class="field__label" id="totp-key-label">Setup key</span>
+            <code class="totp-key__value" aria-labelledby="totp-key-label" data-totp-key>{{ totp_setup.secret_groups }}</code>
+            <div class="recovery-actions">
+                <button class="btn btn--ghost" type="button" data-totp-copy hidden>Copy key</button>
+                <span class="field__hint settings__status" role="status" data-totp-status></span>
+            </div>
+        </div>
     </div>
-    {% for error in totp_confirm_form.non_field_errors %}<p class="notice notice--error" role="alert">{{ error }}</p>{% endfor %}
+    <div role="alert">{% for error in totp_confirm_form.non_field_errors %}<p class="notice notice--error">{{ error }}</p>{% endfor %}</div>
     <form method="post" action="{% url 'account:totp_confirm' %}" class="settings__form" novalidate>
         {% csrf_token %}
         {% include "account/partials/field.html" with field=totp_confirm_form.code %}
-        <div><button class="btn btn--primary" type="submit">Turn on</button></div>
-    </form>
-    <form method="post" action="{% url 'account:totp_cancel' %}">
-        {% csrf_token %}
-        <button class="btn btn--ghost" type="submit">Cancel</button>
+        <div class="recovery-actions">
+            <button class="btn btn--primary" type="submit">Turn on</button>
+            <button class="btn btn--ghost" type="submit" formaction="{% url 'account:totp_cancel' %}" formnovalidate>Cancel</button>
+        </div>
     </form>
     {% else %}
-    <p class="settings__hint">Ask for a 6-digit code from an authenticator app when you sign in.</p>
+    <p class="settings__hint">Add a second step to signing in: a 6-digit code from an app such as Google Authenticator, 1Password or Aegis.</p>
+    <div role="alert">{% for error in totp_start_form.non_field_errors %}<p class="notice notice--error">{{ error }}</p>{% endfor %}</div>
     <form method="post" action="{% url 'account:totp_setup' %}" class="settings__form" novalidate>
         {% csrf_token %}
         {% include "account/partials/field.html" with field=totp_start_form.password %}
