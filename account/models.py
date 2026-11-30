@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.utils import timezone
 
 from core import theme
 
@@ -53,3 +54,31 @@ class Preference(models.Model):
             return user.preference
         except cls.DoesNotExist:
             return cls(user=user)
+
+
+class RecoveryCode(models.Model):
+    """One one-time recovery code. Only the keyed hash is stored (see
+    account/recovery.py); the code itself is shown once, when generated.
+
+    A user is opted in while they have any rows. All codes of one set share
+    `created_at`; using one sets `used_at`."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="recovery_codes",
+    )
+    code_hash = models.CharField(max_length=64)  # hex HMAC-SHA256
+    created_at = models.DateTimeField(default=timezone.now)
+    used_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["code_hash"], name="recoverycode_hash_uniq")
+        ]
+        indexes = [
+            models.Index(fields=["user", "used_at"], name="recoverycode_user_used")
+        ]
+
+    def __str__(self):
+        return f"Recovery code for {self.user}"
