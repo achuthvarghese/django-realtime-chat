@@ -5,7 +5,8 @@ save in `sessions.handling_revocation()`.
 
 Not covered: `save(update_fields=["password"])` alone is treated as Django's
 automatic hash upgrade at sign-in and ignored, so a hasher change doesn't
-sign everyone out of their other devices.
+sign everyone out of their other devices. Code that saves only the
+password field on purpose must call `sessions.revoke_sessions` itself.
 """
 
 from django.contrib.auth import get_user_model

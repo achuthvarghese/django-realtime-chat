@@ -1,3 +1,5 @@
+import time
+
 from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
@@ -120,6 +122,9 @@ SETTINGS_SECTIONS = [
 
 
 def render_settings(request, section, **context):
+    if section != "security":
+        # Codes not shown on the redirect are dropped by any other page.
+        request.session.pop(NEW_CODES_KEY, None)
     # Settings pages other than Security nudge people without codes to set
     # them up (the banner is in settings/base.html).
     recovery_status = context.get("recovery") or recovery.status(request.user)
@@ -157,6 +162,18 @@ def _plural(count, noun):
 
 
 NEW_CODES_KEY = "recovery_new_codes"
+# New codes wait in the session only for the redirect after generating;
+# older ones are dropped unseen, so plaintext codes don't linger there.
+NEW_CODES_TTL = 5 * 60
+
+
+def _pop_new_codes(request):
+    stored = request.session.pop(NEW_CODES_KEY, None)
+    if not isinstance(stored, dict):
+        return None
+    if time.time() - stored.get("at", 0) > NEW_CODES_TTL:
+        return None
+    return stored.get("codes") or None
 
 
 def _security_page(request, status=200, **context):
@@ -173,7 +190,7 @@ def _security_page(request, status=200, **context):
 @login_required
 @require_http_methods(["GET"])
 def settings_security(request):
-    codes = request.session.pop(NEW_CODES_KEY, None)
+    codes = _pop_new_codes(request)
     response = _security_page(request, new_codes=codes)
     if codes:
         response["Cache-Control"] = "no-store"
@@ -228,7 +245,10 @@ def security_codes(request):
         return redirect("account:settings_security")
     # Post/redirect/get: a refresh must not generate another set. The codes
     # wait in the session for the next GET, which shows them once.
-    request.session[NEW_CODES_KEY] = recovery.generate(request.user)
+    request.session[NEW_CODES_KEY] = {
+        "codes": recovery.generate(request.user),
+        "at": time.time(),
+    }
     return redirect("account:settings_security")
 
 

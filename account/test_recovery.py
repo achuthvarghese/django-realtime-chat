@@ -784,3 +784,34 @@ class TestFixes:
         recovery.generate(user)
         call_command("reset_password", "maya", "--revoke-codes", stdout=StringIO())
         assert not recovery.status(user)["enabled"]
+
+
+class TestNewCodesInSession:
+    def _generate(self, client):
+        return client.post(
+            reverse("account:security_codes"),
+            {"password": PASSWORD, "action": "generate"},
+        )
+
+    def test_codes_older_than_ttl_are_dropped(self, client, user, monkeypatch):
+        from account import views
+
+        client.force_login(user)
+        self._generate(client)
+        real_time = views.time.time
+        monkeypatch.setattr(
+            views.time, "time", lambda: real_time() + views.NEW_CODES_TTL + 1
+        )
+        response = client.get(reverse("account:settings_security"))
+        assert response.context["new_codes"] is None
+        assert views.NEW_CODES_KEY not in client.session
+
+    def test_other_settings_page_drops_pending_codes(self, client, user):
+        from account import views
+
+        client.force_login(user)
+        self._generate(client)
+        client.get(reverse("account:appearance"))
+        assert views.NEW_CODES_KEY not in client.session
+        response = client.get(reverse("account:settings_security"))
+        assert response.context["new_codes"] is None
