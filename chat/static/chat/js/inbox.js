@@ -605,7 +605,8 @@
         });
         current.addEventListener("close", (event) => {
             clearInterval(pingTimer);
-            if (event.code === 4401) return;
+            // 4401: signed out (for example by another device): go to sign-in.
+            if (event.code === 4401) return window.location.assign("/account/login/");
             clearTimeout(reconnectTimer);
             // 4001: the session changed. The socket closes while the page's own
             // request may still be on its way back with the new cookie, so
@@ -616,7 +617,7 @@
                 reconnectTimer = setTimeout(connect, SESSION_RECONNECT_MS);
                 return;
             }
-            if (sessionRetries > 0) {
+            if (sessionRetries > 0 && event.code === 1006) {
                 sessionRetries -= 1;
                 reconnectTimer = setTimeout(connect, SESSION_RECONNECT_MS * 2);
                 return;

@@ -1315,7 +1315,7 @@
                 reconnectTimer = setTimeout(connect, SESSION_RECONNECT_MS);
                 return;
             }
-            if (sessionRetries > 0) {
+            if (sessionRetries > 0 && event.code === 1006) {
                 sessionRetries -= 1;
                 reconnectTimer = setTimeout(connect, SESSION_RECONNECT_MS * 2);
                 return;

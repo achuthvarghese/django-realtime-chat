@@ -185,9 +185,14 @@ class TestChatConsumerSecurity:
         from django.contrib.auth.models import AnonymousUser
 
         communicator = make_communicator(room.id, AnonymousUser())
-        connected, code = await communicator.connect()
-        assert not connected
-        assert code == 4401
+        # Accepted, then closed with 4401: a refused handshake would reach the
+        # browser as a bare 403/1006 it can't tell from a network error.
+        connected, _ = await communicator.connect()
+        assert connected
+        assert await communicator.receive_output() == {
+            "type": "websocket.close",
+            "code": 4401,
+        }
 
     async def test_non_member_is_refused(self, room):
         outsider = await database_sync_to_async(User.objects.create_user)(
@@ -747,8 +752,10 @@ class TestLiveFeatures:
     async def test_inbox_requires_login(self):
         from django.contrib.auth.models import AnonymousUser
 
-        connected, code = await make_inbox(AnonymousUser()).connect()
-        assert (connected, code) == (False, 4401)
+        inbox = make_inbox(AnonymousUser())
+        connected, _ = await inbox.connect()
+        assert connected
+        assert await inbox.receive_output() == {"type": "websocket.close", "code": 4401}
 
     async def test_presence_snapshot_and_updates(self, maya, arjun, room):
         arjun_inbox = make_inbox(arjun)

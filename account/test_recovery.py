@@ -567,9 +567,12 @@ class TestSocketsClose:
         again = socket_for("/inbox/", client_a)
         assert (await again.connect())[0]
         await again.disconnect()
-        refused, code = await socket_for("/inbox/", client_b).connect()
-        assert not refused
-        assert code == 4401
+        refused = socket_for("/inbox/", client_b)
+        assert (await refused.connect())[0]
+        assert await refused.receive_output() == {
+            "type": "websocket.close",
+            "code": 4401,
+        }
 
     async def test_other_users_sockets_stay_open(self, user, other):
         def login():
