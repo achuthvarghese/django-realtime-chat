@@ -1,15 +1,23 @@
+import time
+
 from django.contrib import messages
 from django.contrib.auth import get_user_model, login, logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 
+from account import recovery, sessions, throttle
 from account.forms import (
     AppearanceForm,
     NotificationsForm,
     ProfileForm,
+    RecoverForm,
+    RecoveryCodesForm,
     StyledPasswordChangeForm,
     UserLoginForm,
     UserSignUpForm,
@@ -61,7 +69,7 @@ def user_logout(request):
     return redirect("account:login")
 
 
-SIGNUP_LIMIT = 10
+SIGNUP_LIMIT = 5
 SIGNUP_WINDOW = 3600
 
 
@@ -109,13 +117,20 @@ SETTINGS_SECTIONS = [
     ("profile", "Profile", "account:settings_profile"),
     ("appearance", "Appearance", "account:appearance"),
     ("notifications", "Notifications", "account:notifications"),
-    ("password", "Password", "account:settings_password"),
+    ("security", "Security", "account:settings_security"),
 ]
 
 
 def render_settings(request, section, **context):
+    if section != "security":
+        # Codes not shown on the redirect are dropped by any other page.
+        request.session.pop(NEW_CODES_KEY, None)
+    # Settings pages other than Security nudge people without codes to set
+    # them up (the banner is in settings/base.html).
+    recovery_status = context.get("recovery") or recovery.status(request.user)
     context.update(
         {
+            "recovery_missing": not recovery_status["enabled"],
             "title": f"{dict((k, l) for k, l, _ in SETTINGS_SECTIONS)[section]} · Settings",
             "section": section,
             "sections": SETTINGS_SECTIONS,
@@ -142,17 +157,161 @@ def settings_profile(request):
     return render_settings(request, "profile", form=form)
 
 
+def _plural(count, noun):
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+NEW_CODES_KEY = "recovery_new_codes"
+# New codes wait in the session only for the redirect after generating;
+# older ones are dropped unseen, so plaintext codes don't linger there.
+NEW_CODES_TTL = 5 * 60
+
+
+def _pop_new_codes(request):
+    stored = request.session.pop(NEW_CODES_KEY, None)
+    if not isinstance(stored, dict):
+        return None
+    if time.time() - stored.get("at", 0) > NEW_CODES_TTL:
+        return None
+    return stored.get("codes") or None
+
+
+def _security_page(request, status=200, **context):
+    """The Security section. Pass `new_codes` to show a fresh set once."""
+    context.setdefault("password_form", StyledPasswordChangeForm(request.user))
+    context.setdefault("codes_form", RecoveryCodesForm(user=request.user))
+    context.setdefault("new_codes", None)
+    context.setdefault("recovery", recovery.status(request.user))
+    response = render_settings(request, "security", **context)
+    response.status_code = status
+    return response
+
+
 @login_required
+@require_http_methods(["GET"])
+def settings_security(request):
+    codes = _pop_new_codes(request)
+    response = _security_page(request, new_codes=codes)
+    if codes:
+        response["Cache-Control"] = "no-store"
+    return response
+
+
+def _change_password(request):
+    form = StyledPasswordChangeForm(request.user, request.POST)
+    if not form.is_valid():
+        return _security_page(request, status=400, password_form=form)
+    with sessions.handling_revocation(), transaction.atomic():
+        user = form.save()
+    # Rotates this session's key (the old key stops working), then every
+    # other session goes and every socket closes; this browser's sockets
+    # reconnect with the new key.
+    update_session_auth_hash(request, user)
+    sessions.revoke_sessions(user, keep_session_key=request.session.session_key)
+    messages.success(request, "Password changed. Other devices were signed out.")
+    return redirect("account:settings_security")
+
+
+@sensitive_post_parameters()
+@login_required
+@require_POST
+def security_password(request):
+    return _change_password(request)
+
+
+@sensitive_post_parameters()
+@login_required
+@require_http_methods(["GET", "POST"])
 def settings_password(request):
-    form = StyledPasswordChangeForm(request.user)
-    if request.method == "POST":
-        form = StyledPasswordChangeForm(request.user, request.POST)
-        if form.is_valid():
-            user = form.save()
-            update_session_auth_hash(request, user)
-            messages.success(request, "Password changed.")
-            return redirect("account:settings_password")
-    return render_settings(request, "password", form=form)
+    """The old Password section. Its address moved to Security; a POST
+    still changes the password so forms from an open old page keep working."""
+    if request.method == "GET":
+        return redirect("account:settings_security", permanent=True)
+    return _change_password(request)
+
+
+@sensitive_post_parameters()
+@login_required
+@require_POST
+def security_codes(request):
+    """Generate (or regenerate) or turn off recovery codes. Needs the
+    current password. New codes are in this response only."""
+    form = RecoveryCodesForm(request.POST, user=request.user, request=request)
+    if not form.is_valid():
+        return _security_page(request, status=400, codes_form=form)
+    if form.cleaned_data["action"] == "revoke":
+        recovery.revoke(request.user)
+        messages.success(request, "Recovery codes turned off.")
+        return redirect("account:settings_security")
+    # Post/redirect/get: a refresh must not generate another set. The codes
+    # wait in the session for the next GET, which shows them once.
+    request.session[NEW_CODES_KEY] = {
+        "codes": recovery.generate(request.user),
+        "at": time.time(),
+    }
+    return redirect("account:settings_security")
+
+
+@login_required
+@require_POST
+def sign_out_others(request):
+    # New key for this session, so a copy of the old cookie stops working.
+    request.session.cycle_key()
+    sessions.revoke_sessions(request.user, keep_session_key=request.session.session_key)
+    messages.success(request, "Signed out of other devices.")
+    return redirect("account:settings_security")
+
+
+RECOVER_FAILED = "That username and code don't match."
+TOO_MANY = "Too many attempts. Please try again later."
+
+
+@sensitive_post_parameters()
+@never_cache
+def recover(request):
+    """Set a new password with a recovery code, when signed out. Success
+    uses up the code, signs out every other session and signs this browser
+    in. Every failure shows the same message."""
+    if request.user.is_authenticated:
+        return redirect("chat:chat")
+
+    def page(form, status=200):
+        if form.is_bound:
+            # Never send the code back after a failed attempt.
+            form.data = form.data.copy()
+            form.data["code"] = ""
+        context = {"title": "Recover account", "now_text": "recovering…", "form": form}
+        return render(request, "account/recover.html", context, status=status)
+
+    if request.method != "POST":
+        return page(RecoverForm())
+
+    form = RecoverForm(request.POST)
+    # Password mistakes are fixed before the code is looked at, and they
+    # neither use up the code nor count as failed attempts.
+    if not form.is_valid():
+        return page(form)
+    data = form.cleaned_data
+    if throttle.is_blocked(request, data["username"], scope="recover"):
+        form.add_error(None, TOO_MANY)
+        return page(form, status=429)
+
+    with sessions.handling_revocation(), transaction.atomic():
+        user = recovery.verify_and_consume(data["username"], data["code"])
+        if user is not None:
+            user.set_password(data["new_password1"])
+            user.save(update_fields=["password"])
+    if user is None:
+        throttle.record_failure(request, data["username"], scope="recover")
+        form.add_error(None, RECOVER_FAILED)
+        return page(form)
+
+    login(request, user, backend="django.contrib.auth.backends.ModelBackend")
+    request.session.save()
+    sessions.revoke_sessions(user, keep_session_key=request.session.session_key)
+    left = _plural(recovery.remaining(user), "recovery code")
+    messages.success(request, f"Password reset. You have {left} left.")
+    return redirect("account:settings_security")
 
 
 def _wants_json(request):

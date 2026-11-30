@@ -48,6 +48,18 @@ volume, and the next `up` seeds a fresh copy.
 | `sam` | Sam Taylor | Default | **No chats yet**: empty states and starting a first chat with New chat |
 | `noah` | Noah Kim | n/a | **Inactive account**: sign-in is refused and he never appears in people search |
 
+`seed_demo` also gives `maya` a set of [recovery codes](./screens.md#recover-account)
+and prints them once, in the output of the seeding command:
+
+```
+Recovery codes for maya: k3m9x-7q2fh … (ten codes in all, separated by spaces)
+```
+
+The codes are random each time the data is seeded, so copy them then. Seeding
+skips existing data, so a second run prints no codes; `seed_demo --reset` makes
+a new set. In Docker (`Dockerfile.dev`), the codes appear in the container log
+at start-up.
+
 All demo usernames follow the [username rules](./screens.md#username-rules); sign-in ignores letter case, so `Maya` works too.
 Emails are `<username>@example.com`. There is no admin account; create one
 with `python manage.py createsuperuser` if you need `/admin/`.

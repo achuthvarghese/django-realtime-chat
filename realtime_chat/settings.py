@@ -80,6 +80,11 @@ if not SECRET_KEY:
         raise ImproperlyConfigured("DJANGO_SECRET_KEY must be set when DEBUG is off.")
     SECRET_KEY = "django-insecure-development-only-key"
 
+# Key for hashing recovery codes (account/recovery.py). Optional: without it
+# one is derived from SECRET_KEY, so rotating SECRET_KEY then invalidates
+# every recovery code. Set it to keep codes valid across a rotation.
+RECOVERY_CODE_KEY = os.environ.get("DJANGO_RECOVERY_CODE_KEY", "")
+
 ALLOWED_HOSTS = env_list(
     "DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]" if DEBUG else ""
 )

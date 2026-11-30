@@ -18,7 +18,7 @@ from chat.presenters import (
     message_data,
     reactions_for_message,
 )
-from chat.realtime import inbox_group, room_group
+from chat.realtime import inbox_group, room_group, user_group
 from core import ratelimit
 
 MAX_MESSAGE_LENGTH = 4000
@@ -62,6 +62,10 @@ class CloseCode:
     FORBIDDEN = 4403
     NOT_FOUND = 4404
     RATE_LIMITED = 4429
+    # The user's sessions changed (password change, "sign out other
+    # devices"). Reconnect right away: a valid cookie gets back in, a revoked
+    # one is refused with 4401.
+    SESSION_CHANGED = 4001
 
 
 WRITE_FRAMES = {
@@ -70,6 +74,25 @@ WRITE_FRAMES = {
     WSChatType.DELETE_MESSAGE.value,
     WSChatType.CLEAR_ROOM.value,
 }
+
+
+def join_user_group(consumer):
+    """Listen for this user's session revocations (see account/sessions.py)."""
+    consumer.user_group_name = user_group(consumer.user.pk)
+    async_to_sync(consumer.channel_layer.group_add)(
+        consumer.user_group_name, consumer.channel_name
+    )
+
+
+def leave_user_group(consumer):
+    """Always last in disconnect; a failure here is logged, not raised."""
+    name = getattr(consumer, "user_group_name", None)
+    if not name:
+        return
+    try:
+        async_to_sync(consumer.channel_layer.group_discard)(name, consumer.channel_name)
+    except Exception:
+        logger.exception("Could not leave user group: user=%s", consumer.user.pk)
 
 
 class ChatConsumer(WebsocketConsumer):
@@ -94,6 +117,8 @@ class ChatConsumer(WebsocketConsumer):
             self.close(code=CloseCode.UNAUTHENTICATED)
             return
 
+        # First, so a revoke sent while we connect can't be missed.
+        join_user_group(self)
         self.room = self.get_room(self.scope["url_route"]["kwargs"].get("room_id"))
         if self.room is None:
             self.reject(404, "Room not found", CloseCode.NOT_FOUND)
@@ -114,10 +139,13 @@ class ChatConsumer(WebsocketConsumer):
         self.accept()
 
     def disconnect(self, close_code):
-        if self.room_group_name:
-            async_to_sync(self.channel_layer.group_discard)(
-                self.room_group_name, self.channel_name
-            )
+        try:
+            if self.room_group_name:
+                async_to_sync(self.channel_layer.group_discard)(
+                    self.room_group_name, self.channel_name
+                )
+        finally:
+            leave_user_group(self)
 
     def receive(self, text_data=None, bytes_data=None):
         if self.room_group_name is None:
@@ -523,6 +551,9 @@ class ChatConsumer(WebsocketConsumer):
 
     # Channel layer events
 
+    def session_revoked(self, event):
+        self.close(code=CloseCode.SESSION_CHANGED)
+
     def chat_response(self, event):
         # Events about one message carry the pks of the people who may see it
         # (never sent on to the client); everything else goes to every socket.
@@ -595,6 +626,7 @@ class InboxConsumer(WebsocketConsumer):
         if self.user is None or not self.user.is_authenticated:
             self.close(code=CloseCode.UNAUTHENTICATED)
             return
+        join_user_group(self)
         self.group_name = inbox_group(self.user.pk)
         async_to_sync(self.channel_layer.group_add)(self.group_name, self.channel_name)
         self.accept()
@@ -604,13 +636,16 @@ class InboxConsumer(WebsocketConsumer):
         self.send_snapshot()
 
     def disconnect(self, close_code):
-        if not self.group_name:
-            return
-        async_to_sync(self.channel_layer.group_discard)(
-            self.group_name, self.channel_name
-        )
-        if presence.close_connection(self.user, self.channel_name):
-            self.broadcast_presence(False)
+        try:
+            if not self.group_name:
+                return
+            async_to_sync(self.channel_layer.group_discard)(
+                self.group_name, self.channel_name
+            )
+            if presence.close_connection(self.user, self.channel_name):
+                self.broadcast_presence(False)
+        finally:
+            leave_user_group(self)
 
     def receive(self, text_data=None, bytes_data=None):
         try:
@@ -641,6 +676,9 @@ class InboxConsumer(WebsocketConsumer):
         )
 
     # Channel layer events
+
+    def session_revoked(self, event):
+        self.close(code=CloseCode.SESSION_CHANGED)
 
     def inbox_presence(self, event):
         self.send(

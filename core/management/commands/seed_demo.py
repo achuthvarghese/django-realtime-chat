@@ -17,6 +17,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
+from account import recovery
 from account.models import Preference
 from chat.mentions import (
     clear_mentions,
@@ -82,6 +83,8 @@ class Command(BaseCommand):
                 f"messages. Password for every account: {data.DEMO_PASSWORD}"
             )
         )
+        for username, codes in self.recovery_codes.items():
+            self.stdout.write(f"Recovery codes for {username}: {' '.join(codes)}")
 
     def remove(self):
         users = User.objects.filter(username__in=demo_usernames())
@@ -93,6 +96,7 @@ class Command(BaseCommand):
 
     def seed(self):
         now = timezone.now()
+        self.recovery_codes = {}
         users = {}
         for username, first, last, active, pref in data.USERS:
             user = User(
@@ -218,6 +222,9 @@ class Command(BaseCommand):
 
         for username, values in data.NOTIFY.items():
             Preference.objects.update_or_create(user=users[username], defaults=values)
+
+        for username in data.RECOVERY_CODES:
+            self.recovery_codes[username] = recovery.generate(users[username])
 
         for username, room_key, minutes in data.CLEARED:
             older = Message.objects.filter(

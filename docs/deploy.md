@@ -354,6 +354,42 @@ covers every subdomain of your domain. If another subdomain is served over
 plain HTTP, set `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS=false` first. Relay
 does not ask for HSTS preload.
 
+## Reset a user's password
+
+Users who have recovery codes reset their own password on the sign-in page
+(see [Recover account](./screens.md#recover-account)). For a user without codes,
+an operator resets it from the command line:
+
+```sh
+docker compose -f docker-compose.prod.yml exec app python manage.py reset_password <username>
+```
+
+The command sets a random temporary password and prints it once, on standard
+output. It signs the user out everywhere, and the user should change the
+password after signing in. Pass the password to the user over a channel you
+trust. The command doesn't store it anywhere else.
+
+| Command | Result |
+| --- | --- |
+| `reset_password <username>` | New temporary password; all sessions and open sockets of the user end |
+| `reset_password <username> --revoke-codes` | The same, and the user's recovery codes are deleted. Use it when the codes may have been seen by someone else |
+| Unknown username | `CommandError`: `No user named '<username>'.`, nothing changes |
+
+Admin:
+
+- Setting a user's password in the Django admin signs that user out of every
+  other session and socket. If you change your own password, your other
+  sessions end and yours stays signed in.
+- **Recovery codes** in the admin is a read-only list of who has codes, when
+  they were made and when each was used. The hash is never shown, and codes
+  can't be added or edited there.
+- The action **Revoke codes** deletes all codes of the selected users. Only
+  superusers can run it.
+
+Keep `DJANGO_RECOVERY_CODE_KEY` in `.env` next to `DJANGO_SECRET_KEY`. If the
+secret key changes without it, every recovery code stops working, and users
+need a new set. See [setup.md](./setup.md#environment-variables).
+
 ## Troubleshooting
 
 ### Redirect loop (`ERR_TOO_MANY_REDIRECTS`)

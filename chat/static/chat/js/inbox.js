@@ -603,8 +603,13 @@
         current.addEventListener("close", (event) => {
             clearInterval(pingTimer);
             if (event.code === 4401) return;
-            attempts += 1;
             clearTimeout(reconnectTimer);
+            // 4001: the session changed; reconnect at once with the new cookie.
+            if (event.code === 4001) {
+                connect();
+                return;
+            }
+            attempts += 1;
             reconnectTimer = setTimeout(connect, Math.min(30000, 1000 * 2 ** Math.min(attempts - 1, 5)));
         });
     }

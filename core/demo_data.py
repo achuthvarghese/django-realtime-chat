@@ -7,6 +7,10 @@ users, rooms or scenarios.
 # Every demo account signs in with this password. Debug mode only.
 DEMO_PASSWORD = "relay-demo-123"
 
+# Users who get a set of recovery codes; seed_demo prints them (random each
+# run, shown nowhere else).
+RECOVERY_CODES = ["maya"]
+
 # username, first name, last name, active, (palette, mode, density) or None
 USERS = [
     ("maya", "Maya", "Rao", True, None),

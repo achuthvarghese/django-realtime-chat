@@ -27,6 +27,12 @@ def inbox_group(user_pk):
     return f"inbox_user_{user_pk}"
 
 
+def user_group(user_pk):
+    """Channel layer group for every socket of one user (room and inbox
+    sockets): used to close them when their sessions are revoked."""
+    return f"user_{user_pk}"
+
+
 def send_to_room(room_id, event):
     layer = get_channel_layer()
     if layer is not None:

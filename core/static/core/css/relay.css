@@ -166,13 +166,12 @@ img, svg { max-width: 100%; }
 
 /* Password input with a Show/Hide button */
 
-.password { position: relative; }
-.password .input { padding-right: 64px; }
+.password { display: flex; align-items: center; gap: var(--space-2); }
+.password .input { flex: 1; min-width: 0; }
 .password__toggle {
-    position: absolute;
-    right: 6px;
-    top: 50%;
-    transform: translateY(-50%);
+    flex: none;
+    min-width: 44px;
+    min-height: 36px;
     padding: 4px 8px;
     border: 0;
     border-radius: var(--radius-sm);

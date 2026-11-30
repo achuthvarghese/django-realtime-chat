@@ -3,10 +3,16 @@
 Changes are grouped by rework phase. Each phase lands as its own pull request
 into `master`.
 
-## v1.0.1 (2026-11-30)
+## v1.1.0 (2026-11-30)
 
-Fixes the release pipeline. The v1.0.0 release run was cancelled after a test
-hung for six hours, so no v1.0.0 image was published; use v1.0.1.
+Adds account recovery with recovery codes and fixes the release pipeline. The
+v1.0.0 release run was cancelled after a test hung for six hours, so no v1.0.0
+image was published; v1.1.0 is the first release image.
+
+### Added
+- Recovery codes (Phase 12a): turn them on in Settings → Security and use one
+  on the sign-in page under "Forgot password?" to set a new password, without
+  email. Operators can also reset a password with `manage.py reset_password`.
 
 ### Fixed
 - Tests: every WebSocket test connection is closed after its test (root
@@ -17,6 +23,60 @@ hung for six hours, so no v1.0.0 image was published; use v1.0.1.
   30 for the release).
 - Release workflow: when a GitHub Release for the tag already exists (made by
   hand), the workflow updates its title and notes instead of failing.
+
+## Phase 12a: recovery codes
+
+Forgot your password? Recovery codes let you set a new one yourself, without an
+operator. Turn them on in Settings → Security, keep the ten codes somewhere
+safe, and use one on the sign-in page under "Forgot password?". Password reset
+by email is not part of this phase. Start with
+[screens.md](./docs/screens.md#recover-account).
+
+### Added
+- Recovery codes, opt-in, in Settings → Security (`/account/settings/security/`).
+  A set is ten one-time codes such as `k3m9x-7q2fh`. Only a keyed hash
+  (HMAC-SHA256) is stored, and a set is shown once. Creating, regenerating or
+  turning off codes needs the current password.
+- `/account/recover/` (`account:recover`): reset a password with a username, a
+  code and a new password. The code is used up, every other session is signed
+  out, and the browser is signed in. Failures give one message, "That username
+  and code don't match.", and 5 failures per username or 20 per address in 15
+  minutes give HTTP `429`.
+- "Forgot password?" link on the sign-in page.
+- "Set up recovery codes" banner on the other Settings pages while the account
+  has no codes. Dismissing it applies to this browser only.
+- Settings → Security card "Sign out other devices" (`/account/settings/security/sign-out-others/`).
+- Signing out of other sessions: changing a password, a recovery reset, "Sign
+  out other devices", a password change in the admin, or deactivating a user
+  deletes the other sessions and closes their sockets with `4001`. The page
+  reconnects at once, and a revoked session gets `4401`.
+- `python manage.py reset_password <username> [--revoke-codes]`: sets a random
+  temporary password, printed once, and signs the user out everywhere.
+- Admin: recovery codes are a read-only list, and superusers can run the
+  "Revoke codes" action. Setting a password in the admin signs that user out of
+  other sessions.
+- `seed_demo` gives `maya` a set of codes and prints them once.
+- `DJANGO_RECOVERY_CODE_KEY` (optional) keys the code hashes. Without it, the
+  key comes from `DJANGO_SECRET_KEY`.
+- Migration `account/0004_recoverycode` (`account_recoverycode` table, no data).
+
+### Changed
+- Settings section "Password" is now "Security", at `/account/settings/security/`.
+  The old address `/account/settings/password/` redirects there with `301`. A
+  POST to it still changes the password.
+- Changing your password now also closes your other devices' open sockets
+  (`4001`) and deletes their session rows. This browser stays signed in.
+- The room and inbox sockets join a per-user group, and close with `4001`
+  (`SESSION_CHANGED`) when the user's sessions are revoked. The client reconnects
+  at once.
+- Sign-up attempts are limited to 5 per hour per address (was 10), as planned
+  in phase 11a.
+
+### Fixed
+- None.
+
+### Removed
+- `account/templates/account/settings/password.html`, replaced by `security.html`.
 
 ## v1.0.0 (2026-11-29)
 

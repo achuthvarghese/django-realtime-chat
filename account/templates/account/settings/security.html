@@ -1,0 +1,71 @@
+{% extends "account/settings/base.html" %}
+{% block heading %}Security{% endblock %}
+{% block section %}
+<section class="card settings__section" id="security-password" aria-labelledby="security-password-label">
+    <h2 id="security-password-label">Change password</h2>
+    <form method="post" action="{% url 'account:security_password' %}" class="settings__form" novalidate>
+        {% csrf_token %}
+        {% for error in password_form.non_field_errors %}<p class="notice notice--error">{{ error }}</p>{% endfor %}
+        {% include "account/partials/field.html" with field=password_form.old_password %}
+        <div class="settings__row">
+            {% include "account/partials/field.html" with field=password_form.new_password1 %}
+            {% include "account/partials/field.html" with field=password_form.new_password2 %}
+        </div>
+        <div><button class="btn btn--primary" type="submit">Change password</button></div>
+    </form>
+</section>
+
+<section class="card settings__section" id="security-codes" aria-labelledby="security-codes-label">
+    <h2 id="security-codes-label">Recovery codes</h2>
+    {% if new_codes %}
+    <div class="recovery-new" data-recovery-new data-username="{{ request.user.get_username }}">
+        <h3 class="recovery-new__title" tabindex="-1" data-recovery-heading>Your new recovery codes</h3>
+        <p class="notice notice--warning">Save these now. Each works once and they won't be shown again.</p>
+        <ol class="recovery-codes" data-recovery-codes>
+            {% for code in new_codes %}<li><code>{{ code }}</code></li>{% endfor %}
+        </ol>
+        <div class="recovery-actions">
+            <button class="btn btn--ghost" type="button" data-recovery-copy hidden>Copy</button>
+            <button class="btn btn--ghost" type="button" data-recovery-download hidden>Download</button>
+            <button class="btn btn--ghost" type="button" data-recovery-print hidden>Print</button>
+            <span class="field__hint settings__status" role="status" data-recovery-status></span>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if recovery.enabled %}
+    <p class="settings__status-line">{{ recovery.remaining }} of 10 codes left{% if recovery.created_at %} &middot; created <time datetime="{{ recovery.created_at|date:'c' }}">{{ recovery.created_at|date:"j M Y" }}</time>{% endif %}</p>
+    <p class="settings__hint">Each code works once. Use one on the sign-in page under "Forgot password?".</p>
+    {% if recovery.remaining <= 2 %}
+    <p class="notice notice--warning">You're running low on recovery codes. Regenerate them to get a fresh set of 10.</p>
+    {% endif %}
+    {% for error in codes_form.non_field_errors %}<p class="notice notice--error">{{ error }}</p>{% endfor %}
+    <form method="post" action="{% url 'account:security_codes' %}" class="settings__form" novalidate>
+        {% csrf_token %}
+        {% include "account/partials/field.html" with field=codes_form.password %}
+        <div class="recovery-actions">
+            <button class="btn btn--ghost" type="submit" name="action" value="generate">Regenerate codes</button>
+            <button class="btn btn--danger" type="submit" name="action" value="revoke">Turn off recovery codes</button>
+        </div>
+        <p class="settings__hint">Regenerating makes your old codes stop working. Turning off deletes all codes. Both need your current password.</p>
+    </form>
+    {% else %}
+    <p class="settings__hint">Recovery codes let you reset your password if you forget it. You get 10 one-time codes. Keep them somewhere safe.</p>
+    {% for error in codes_form.non_field_errors %}<p class="notice notice--error">{{ error }}</p>{% endfor %}
+    <form method="post" action="{% url 'account:security_codes' %}" class="settings__form" novalidate>
+        {% csrf_token %}
+        {% include "account/partials/field.html" with field=codes_form.password %}
+        <div><button class="btn btn--primary" type="submit" name="action" value="generate">Create recovery codes</button></div>
+    </form>
+    {% endif %}
+</section>
+
+<section class="card settings__section" id="security-devices" aria-labelledby="security-devices-label">
+    <h2 id="security-devices-label">Sign out other devices</h2>
+    <p class="muted">Ends every other session for your account. This device stays signed in.</p>
+    <form method="post" action="{% url 'account:sign_out_others' %}" class="settings__form">
+        {% csrf_token %}
+        <div><button class="btn btn--ghost" type="submit">Sign out</button></div>
+    </form>
+</section>
+{% endblock %}

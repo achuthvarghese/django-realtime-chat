@@ -1302,6 +1302,13 @@
             if (event.code === 4401) return window.location.assign("/account/login/");
             if (event.code === 4403 || event.code === 4404) return showGone(event.code === 4404);
             clearTimeout(reconnectTimer);
+            // 4001: the session changed (password change, sign out other
+            // devices). Reconnect at once with the new cookie; if this
+            // browser was signed out, the server answers 4401.
+            if (event.code === 4001) {
+                connect();
+                return;
+            }
             if (rechecking) {
                 rechecking = false;
                 connect();
