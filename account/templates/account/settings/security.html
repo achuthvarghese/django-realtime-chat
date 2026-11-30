@@ -60,6 +60,42 @@
     {% endif %}
 </section>
 
+<section class="card settings__section" id="security-authenticator" aria-labelledby="security-authenticator-label">
+    <h2 id="security-authenticator-label">Authenticator app</h2>
+    {% if totp.enabled %}
+    <p class="settings__status-line">On since <time datetime="{{ totp.confirmed_at|date:'c' }}">{{ totp.confirmed_at|date:"j M Y" }}</time></p>
+    {% for error in totp_disable_form.non_field_errors %}<p class="notice notice--error" role="alert">{{ error }}</p>{% endfor %}
+    <form method="post" action="{% url 'account:totp_disable' %}" class="settings__form" novalidate>
+        {% csrf_token %}
+        {% include "account/partials/field.html" with field=totp_disable_form.password %}
+        {% include "account/partials/field.html" with field=totp_disable_form.code %}
+        <div><button class="btn btn--danger" type="submit">Turn off</button></div>
+    </form>
+    {% elif totp_setup %}
+    <div class="totp-setup">
+        <div class="totp-setup__qr">{{ totp_setup.qr_svg|safe }}</div>
+        <p><code data-totp-key>{{ totp_setup.secret_groups }}</code></p>
+    </div>
+    {% for error in totp_confirm_form.non_field_errors %}<p class="notice notice--error" role="alert">{{ error }}</p>{% endfor %}
+    <form method="post" action="{% url 'account:totp_confirm' %}" class="settings__form" novalidate>
+        {% csrf_token %}
+        {% include "account/partials/field.html" with field=totp_confirm_form.code %}
+        <div><button class="btn btn--primary" type="submit">Turn on</button></div>
+    </form>
+    <form method="post" action="{% url 'account:totp_cancel' %}">
+        {% csrf_token %}
+        <button class="btn btn--ghost" type="submit">Cancel</button>
+    </form>
+    {% else %}
+    <p class="settings__hint">Ask for a 6-digit code from an authenticator app when you sign in.</p>
+    <form method="post" action="{% url 'account:totp_setup' %}" class="settings__form" novalidate>
+        {% csrf_token %}
+        {% include "account/partials/field.html" with field=totp_start_form.password %}
+        <div><button class="btn btn--primary" type="submit">Set up</button></div>
+    </form>
+    {% endif %}
+</section>
+
 <section class="card settings__section" id="security-devices" aria-labelledby="security-devices-label">
     <h2 id="security-devices-label">Sign out other devices</h2>
     <p class="muted">Ends every other session for your account. This device stays signed in.</p>

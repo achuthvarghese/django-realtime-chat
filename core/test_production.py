@@ -197,9 +197,12 @@ class TestLoginThrottle:
 
 @pytest.mark.django_db
 class TestAdminLoginThrottle:
+    """The admin has no sign-in of its own: /admin/login/ hands over to the
+    site's (see account/admin.py), so the same limits apply."""
+
     def post(self, client, username, password, **extra):
         return client.post(
-            "/admin/login/",
+            reverse("account:login"),
             {"username": username, "password": password, "next": "/admin/"},
             **extra,
         )

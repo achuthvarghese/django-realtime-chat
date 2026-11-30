@@ -11,18 +11,23 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 
-from account import recovery, sessions, throttle
+from account import recovery, sessions, throttle, totp
 from account.forms import (
     AppearanceForm,
+    LoginVerifyForm,
     NotificationsForm,
     ProfileForm,
     RecoverForm,
     RecoveryCodesForm,
     StyledPasswordChangeForm,
+    TOTPConfirmForm,
+    TOTPDisableForm,
+    TOTPStartForm,
     UserLoginForm,
     UserSignUpForm,
 )
 from account.models import Preference
+from account.usernames import tidy
 from chat import services as chat_services
 from chat.presenters import display_name, initials
 from core import ratelimit, theme
@@ -49,6 +54,8 @@ def user_login(request):
     if request.method == "POST":
         form = UserLoginForm(request.POST, request=request)
         if form.is_valid():
+            if totp.is_enabled(form.user):
+                return _begin_two_step(request, form.user)
             login(request, form.user)
             return redirect(_safe_next(request) or "chat:chat")
     else:
@@ -61,6 +68,117 @@ def user_login(request):
         "next": _safe_next(request) or "",
     }
     return render(request, "account/login.html", context)
+
+
+PENDING_KEY = "2fa_pending"
+# Time to finish step two after the password was accepted.
+PENDING_TTL = 5 * 60
+CODE_FAILED = "That code didn't work."
+TOO_MANY = "Too many attempts. Please try again later."
+TWO_FA_SCOPE = "2fa"
+MODEL_BACKEND = "django.contrib.auth.backends.ModelBackend"
+
+
+def _begin_two_step(request, user):
+    """The password was right but the account has 2FA: remember who, but
+    don't sign in (sockets and pages see an anonymous session) until the
+    code is checked."""
+    request.session.cycle_key()
+    request.session[PENDING_KEY] = {
+        "user": user.pk,
+        "at": time.time(),
+        "next": _safe_next(request),
+    }
+    return redirect("account:login_verify")
+
+
+def _pending(request):
+    """(user, next) for a live pending sign-in, else (None, None). Expired or
+    broken state is dropped."""
+    stored = request.session.get(PENDING_KEY)
+    if not isinstance(stored, dict):
+        return None, None
+    user = None
+    if time.time() - stored.get("at", 0) <= PENDING_TTL:
+        user = User.objects.filter(pk=stored.get("user"), is_active=True).first()
+    if user is None:
+        request.session.pop(PENDING_KEY, None)
+        return None, None
+    return user, stored.get("next")
+
+
+def _check_second_factor(user, code):
+    """Use an authenticator code or a recovery code. Returns "totp",
+    "recovery" or None."""
+    if totp.looks_like_code(code):
+        return "totp" if totp.verify(user, code) else None
+    if recovery.verify_and_consume(user.username, code) is not None:
+        return "recovery"
+    return None
+
+
+def _recovery_notice(request, user):
+    left = recovery.remaining(user)
+    if left:
+        messages.info(request, f"Signed in with a recovery code. You have {left} left.")
+    else:
+        messages.warning(
+            request,
+            "Signed in with a recovery code. You have no recovery codes left. "
+            "Make a new set in Settings → Security.",
+        )
+
+
+@sensitive_post_parameters()
+@never_cache
+@require_http_methods(["GET", "POST"])
+def login_verify(request):
+    """Step two of sign-in: an authenticator code or a recovery code."""
+    if request.user.is_authenticated:
+        return redirect("chat:chat")
+    had_pending = PENDING_KEY in request.session
+    user, next_url = _pending(request)
+    if user is None:
+        if had_pending:
+            messages.error(request, "Sign-in timed out. Please start again.")
+        return redirect("account:login")
+
+    status = 200
+    if request.method == "POST":
+        form = LoginVerifyForm(request.POST)
+        status = 400
+        if form.is_valid():
+            if throttle.is_blocked(request, user.username, scope=TWO_FA_SCOPE):
+                form.add_error("code", TOO_MANY)
+                status = 429
+            else:
+                used = _check_second_factor(user, form.cleaned_data["code"])
+                if used is not None:
+                    request.session.pop(PENDING_KEY, None)
+                    login(request, user, backend=MODEL_BACKEND)
+                    if used == "recovery":
+                        _recovery_notice(request, user)
+                    return redirect(next_url or "chat:chat")
+                throttle.record_failure(request, user.username, scope=TWO_FA_SCOPE)
+                form.add_error("code", CODE_FAILED)
+        # Never send the code back.
+        form.data = form.data.copy()
+        form.data["code"] = ""
+    else:
+        form = LoginVerifyForm()
+    context = {
+        "title": "Two-step sign-in",
+        "now_text": "verifying…",
+        "form": form,
+        "username": user.username,
+    }
+    return render(request, "account/login_verify.html", context, status=status)
+
+
+@require_POST
+def login_cancel(request):
+    request.session.pop(PENDING_KEY, None)
+    return redirect("account:login")
 
 
 @require_POST
@@ -182,8 +300,20 @@ def _security_page(request, status=200, **context):
     context.setdefault("codes_form", RecoveryCodesForm(user=request.user))
     context.setdefault("new_codes", None)
     context.setdefault("recovery", recovery.status(request.user))
+    context.setdefault("totp", totp.status(request.user))
+    if "totp_setup" not in context:
+        device = None
+        if context["totp"]["pending"]:
+            device = totp.pending_device(request.user)
+        context["totp_setup"] = totp.setup_details(device) if device else None
+    context.setdefault("totp_start_form", TOTPStartForm(user=request.user))
+    context.setdefault("totp_confirm_form", TOTPConfirmForm())
+    context.setdefault("totp_disable_form", TOTPDisableForm(user=request.user))
     response = render_settings(request, "security", **context)
     response.status_code = status
+    if context["totp_setup"]:
+        # The page shows the key: don't let it be cached or stored.
+        response["Cache-Control"] = "no-store"
     return response
 
 
@@ -252,6 +382,99 @@ def security_codes(request):
     return redirect("account:settings_security")
 
 
+def _sign_out_others(request):
+    # New key for this session, so a copy of the old cookie stops working.
+    request.session.cycle_key()
+    sessions.revoke_sessions(request.user, keep_session_key=request.session.session_key)
+
+
+def _blank_code(form):
+    # Never send a code back after a failed attempt.
+    form.data = form.data.copy()
+    form.data["code"] = ""
+
+
+@sensitive_post_parameters()
+@login_required
+@require_POST
+def totp_setup(request):
+    """Start (or restart) authenticator setup; needs the current password."""
+    form = TOTPStartForm(request.POST, user=request.user, request=request)
+    if not form.is_valid():
+        return _security_page(request, status=400, totp_start_form=form)
+    try:
+        totp.start_setup(request.user)
+    except ValueError:
+        messages.info(request, "Authenticator app is already on.")
+    return redirect("account:settings_security")
+
+
+@sensitive_post_parameters()
+@login_required
+@require_POST
+def totp_confirm(request):
+    """Finish setup with the first code. Turns 2FA on, makes recovery codes
+    if there are none, and signs out other devices."""
+    form = TOTPConfirmForm(request.POST)
+    status = 400
+    if form.is_valid():
+        if throttle.is_blocked(request, request.user.username, scope=TWO_FA_SCOPE):
+            form.add_error(None, TOO_MANY)
+            status = 429
+        elif totp.confirm(request.user, form.cleaned_data["code"]):
+            message = "Authenticator app turned on. Other devices were signed out."
+            if not recovery.status(request.user)["enabled"]:
+                request.session[NEW_CODES_KEY] = {
+                    "codes": recovery.generate(request.user),
+                    "at": time.time(),
+                }
+                message += " Save your new recovery codes below."
+            _sign_out_others(request)
+            messages.success(request, message)
+            return redirect("account:settings_security")
+        else:
+            throttle.record_failure(request, request.user.username, scope=TWO_FA_SCOPE)
+            form.add_error(None, CODE_FAILED)
+    _blank_code(form)
+    return _security_page(request, status=status, totp_confirm_form=form)
+
+
+@login_required
+@require_POST
+def totp_cancel(request):
+    totp.cancel_setup(request.user)
+    return redirect("account:settings_security")
+
+
+@sensitive_post_parameters()
+@login_required
+@require_POST
+def totp_disable(request):
+    """Turn the authenticator app off: password plus a current code (app or
+    recovery). Recovery codes stay."""
+    if not totp.is_enabled(request.user):
+        return redirect("account:settings_security")
+    form = TOTPDisableForm(request.POST, user=request.user, request=request)
+    status = 400
+    if form.is_valid():
+        if throttle.is_blocked(request, request.user.username, scope=TWO_FA_SCOPE):
+            form.add_error(None, TOO_MANY)
+            status = 429
+        elif _check_second_factor(request.user, form.cleaned_data["code"]):
+            totp.disable(request.user)
+            _sign_out_others(request)
+            messages.success(
+                request, "Authenticator app turned off. Other devices were signed out."
+            )
+            return redirect("account:settings_security")
+        else:
+            throttle.record_failure(request, request.user.username, scope=TWO_FA_SCOPE)
+            form.add_error(None, CODE_FAILED)
+    if form.is_bound:
+        _blank_code(form)
+    return _security_page(request, status=status, totp_disable_form=form)
+
+
 @login_required
 @require_POST
 def sign_out_others(request):
@@ -263,7 +486,18 @@ def sign_out_others(request):
 
 
 RECOVER_FAILED = "That username and code don't match."
-TOO_MANY = "Too many attempts. Please try again later."
+
+
+def _recover_user(username, code):
+    """The user a recovery or authenticator code belongs to, with the code
+    used up; else None. A 6-digit code is an authenticator code (2FA stays
+    on); anything else is a recovery code."""
+    if totp.looks_like_code(code):
+        user = User.objects.filter(
+            username__iexact=tidy(username or ""), is_active=True
+        ).first()
+        return user if user is not None and totp.verify(user, code) else None
+    return recovery.verify_and_consume(username, code)
 
 
 @sensitive_post_parameters()
@@ -297,7 +531,7 @@ def recover(request):
         return page(form, status=429)
 
     with sessions.handling_revocation(), transaction.atomic():
-        user = recovery.verify_and_consume(data["username"], data["code"])
+        user = _recover_user(data["username"], data["code"])
         if user is not None:
             user.set_password(data["new_password1"])
             user.save(update_fields=["password"])

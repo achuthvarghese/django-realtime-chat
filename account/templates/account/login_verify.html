@@ -1,0 +1,17 @@
+{% extends "account/auth_base.html" %}
+{% block title %}Two-step sign-in{% endblock %}
+
+{% block panel %}
+<h1 class="auth__title">Enter your code</h1>
+<p class="auth__help">Open your authenticator app and enter the 6-digit code for Relay (@{{ username }}). Lost your phone? Use a recovery code.</p>
+<form class="auth__form" action="{% url 'account:login_verify' %}" method="post" novalidate>
+    {% csrf_token %}
+    {% for error in form.non_field_errors %}<p class="notice notice--error" role="alert">{{ error }}</p>{% endfor %}
+    {% include "account/partials/field.html" with field=form.code %}
+    <button class="btn btn--primary btn--block" type="submit">Verify</button>
+</form>
+<form action="{% url 'account:login_cancel' %}" method="post">
+    {% csrf_token %}
+    <button class="btn btn--ghost btn--block" type="submit">Cancel</button>
+</form>
+{% endblock %}
