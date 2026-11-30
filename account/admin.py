@@ -43,11 +43,18 @@ class RevokingUserAdmin(UserAdmin):
     like every other password change."""
 
     def user_change_password(self, request, id, form_url=""):
-        response = super().user_change_password(request, id, form_url)
+        # Changing your own password here keeps your admin session (its key
+        # rotates, so other copies of the cookie stop working); changing
+        # someone else's signs that person out everywhere.
+        with sessions.handling_revocation():
+            response = super().user_change_password(request, id, form_url)
         if request.method == "POST" and response.status_code == 302:
             target = self.get_object(request, unquote(id))
             if target is not None:
-                keep = request.session.session_key if target == request.user else None
+                own = target == request.user
+                if own:
+                    request.session.cycle_key()
+                keep = request.session.session_key if own else None
                 sessions.revoke_sessions(target, keep_session_key=keep)
         return response
 
@@ -69,6 +76,10 @@ class RecoveryCodeAdmin(admin.ModelAdmin):
     readonly_fields = fields
     actions = ["revoke_codes"]
 
+    def has_revoke_permission(self, request):
+        # Turning someone's recovery off is for superusers only.
+        return request.user.is_superuser
+
     def has_add_permission(self, request):
         return False
 
@@ -83,7 +94,10 @@ class RecoveryCodeAdmin(admin.ModelAdmin):
         actions.pop("delete_selected", None)
         return actions
 
-    @admin.action(description="Revoke codes (all codes of the selected users)")
+    @admin.action(
+        description="Revoke codes (all codes of the selected users)",
+        permissions=["revoke"],
+    )
     def revoke_codes(self, request, queryset):
         users = list(User.objects.filter(recovery_codes__in=queryset).distinct())
         for user in users:

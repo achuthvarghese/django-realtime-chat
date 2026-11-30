@@ -5,6 +5,8 @@ from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
+from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods, require_POST
 
 from account import recovery, sessions, throttle
@@ -154,6 +156,9 @@ def _plural(count, noun):
     return f"{count} {noun}{'' if count == 1 else 's'}"
 
 
+NEW_CODES_KEY = "recovery_new_codes"
+
+
 def _security_page(request, status=200, **context):
     """The Security section. Pass `new_codes` to show a fresh set once."""
     context.setdefault("password_form", StyledPasswordChangeForm(request.user))
@@ -168,32 +173,36 @@ def _security_page(request, status=200, **context):
 @login_required
 @require_http_methods(["GET"])
 def settings_security(request):
-    return _security_page(request)
+    codes = request.session.pop(NEW_CODES_KEY, None)
+    response = _security_page(request, new_codes=codes)
+    if codes:
+        response["Cache-Control"] = "no-store"
+    return response
 
 
 def _change_password(request):
     form = StyledPasswordChangeForm(request.user, request.POST)
     if not form.is_valid():
         return _security_page(request, status=400, password_form=form)
-    with transaction.atomic():
+    with sessions.handling_revocation(), transaction.atomic():
         user = form.save()
-    # Saving the new password rotates this session's key; its open sockets
-    # still carry the old one.
-    old_key = request.session.session_key
+    # Rotates this session's key (the old key stops working), then every
+    # other session goes and every socket closes; this browser's sockets
+    # reconnect with the new key.
     update_session_auth_hash(request, user)
-    sessions.revoke_sessions(
-        user, keep_session_key=request.session.session_key, keep_socket_key=old_key
-    )
+    sessions.revoke_sessions(user, keep_session_key=request.session.session_key)
     messages.success(request, "Password changed. Other devices were signed out.")
     return redirect("account:settings_security")
 
 
+@sensitive_post_parameters()
 @login_required
 @require_POST
 def security_password(request):
     return _change_password(request)
 
 
+@sensitive_post_parameters()
 @login_required
 @require_http_methods(["GET", "POST"])
 def settings_password(request):
@@ -204,6 +213,7 @@ def settings_password(request):
     return _change_password(request)
 
 
+@sensitive_post_parameters()
 @login_required
 @require_POST
 def security_codes(request):
@@ -216,15 +226,17 @@ def security_codes(request):
         recovery.revoke(request.user)
         messages.success(request, "Recovery codes turned off.")
         return redirect("account:settings_security")
-    codes = recovery.generate(request.user)
-    response = _security_page(request, new_codes=codes)
-    response["Cache-Control"] = "no-store"
-    return response
+    # Post/redirect/get: a refresh must not generate another set. The codes
+    # wait in the session for the next GET, which shows them once.
+    request.session[NEW_CODES_KEY] = recovery.generate(request.user)
+    return redirect("account:settings_security")
 
 
 @login_required
 @require_POST
 def sign_out_others(request):
+    # New key for this session, so a copy of the old cookie stops working.
+    request.session.cycle_key()
     sessions.revoke_sessions(request.user, keep_session_key=request.session.session_key)
     messages.success(request, "Signed out of other devices.")
     return redirect("account:settings_security")
@@ -234,6 +246,8 @@ RECOVER_FAILED = "That username and code don't match."
 TOO_MANY = "Too many attempts. Please try again later."
 
 
+@sensitive_post_parameters()
+@never_cache
 def recover(request):
     """Set a new password with a recovery code, when signed out. Success
     uses up the code, signs out every other session and signs this browser
@@ -242,6 +256,10 @@ def recover(request):
         return redirect("chat:chat")
 
     def page(form, status=200):
+        if form.is_bound:
+            # Never send the code back after a failed attempt.
+            form.data = form.data.copy()
+            form.data["code"] = ""
         context = {"title": "Recover account", "now_text": "recovering…", "form": form}
         return render(request, "account/recover.html", context, status=status)
 
@@ -258,7 +276,7 @@ def recover(request):
         form.add_error(None, TOO_MANY)
         return page(form, status=429)
 
-    with transaction.atomic():
+    with sessions.handling_revocation(), transaction.atomic():
         user = recovery.verify_and_consume(data["username"], data["code"])
         if user is not None:
             user.set_password(data["new_password1"])

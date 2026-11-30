@@ -227,7 +227,10 @@ class RecoverForm(BaseForm):
         label="Recovery code",
         max_length=64,
         widget=text_input(
-            "off", autocapitalize="none", spellcheck="false", placeholder="xxxxx-xxxxx"
+            "one-time-code",
+            autocapitalize="none",
+            spellcheck="false",
+            placeholder="xxxxx-xxxxx",
         ),
     )
     new_password1 = forms.CharField(

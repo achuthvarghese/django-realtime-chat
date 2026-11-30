@@ -390,32 +390,36 @@ class TestSecurityViews:
         assert response.context["password_form"].is_bound
         assert response.context["password_form"].errors
 
-    def test_generate_shows_codes_once_no_store(self, client, user):
+    def test_generate_redirects_then_shows_codes_once_no_store(self, client, user):
         client.force_login(user)
         response = client.post(
             reverse("account:security_codes"),
             {"password": PASSWORD, "action": "generate"},
         )
-        assert response.status_code == 200
-        assert response["Cache-Control"] == "no-store"
-        codes = response.context["new_codes"]
+        assert response.status_code == 302
+        assert response.url == reverse("account:settings_security")
+        assert recovery.status(user)["remaining"] == 10
+        page = client.get(response.url)
+        assert page["Cache-Control"] == "no-store"
+        codes = page.context["new_codes"]
         assert len(codes) == 10
-        html = response.content.decode()
-        assert all(code in html for code in codes)
-        assert response.context["recovery"]["enabled"] is True
-        assert response.context["recovery_missing"] is False
-        again = client.get(reverse("account:settings_security"))
+        assert all(code in page.content.decode() for code in codes)
+        assert page.context["recovery_missing"] is False
+        # A refresh shows no codes and doesn't make a new set.
+        again = client.get(response.url)
         assert again.context["new_codes"] is None
         assert not any(code in again.content.decode() for code in codes)
+        assert recovery.verify_and_consume("maya", codes[0]) == user
 
     def test_regenerate_replaces_codes(self, client, user):
         client.force_login(user)
         old = recovery.generate(user)
-        response = client.post(
+        client.post(
             reverse("account:security_codes"),
             {"password": PASSWORD, "action": "generate"},
         )
-        assert set(response.context["new_codes"]).isdisjoint(old)
+        new = client.get(reverse("account:settings_security")).context["new_codes"]
+        assert set(new).isdisjoint(old)
         assert recovery.verify_and_consume("maya", old[0]) is None
 
     def test_wrong_password_changes_nothing(self, client, user):
@@ -525,7 +529,7 @@ def socket_for(path, client, headers=None):
 
 @pytest.mark.django_db(transaction=True)
 class TestSocketsClose:
-    async def test_revoke_closes_all_but_kept_session(self, user):
+    async def test_revoke_closes_every_socket_with_4001(self, user):
         room = await database_sync_to_async(Room.objects.create)(
             name="solo", type=Room.RoomTypes.GROUP
         )
@@ -536,31 +540,36 @@ class TestSocketsClose:
             c.force_login(user)
             return c
 
-        kept_client = await database_sync_to_async(login)()
-        gone_client = await database_sync_to_async(login)()
-
-        kept_room = socket_for(f"/chat/{room.id}", kept_client)
-        kept_inbox = socket_for("/inbox/", kept_client)
-        gone_room = socket_for(f"/chat/{room.id}", gone_client)
-        gone_inbox = socket_for("/inbox/", gone_client)
-        for s in (kept_room, kept_inbox, gone_room, gone_inbox):
+        client_a = await database_sync_to_async(login)()
+        client_b = await database_sync_to_async(login)()
+        sockets = [
+            socket_for(f"/chat/{room.id}", client_a),
+            socket_for("/inbox/", client_a),
+            socket_for(f"/chat/{room.id}", client_b),
+            socket_for("/inbox/", client_b),
+        ]
+        for s in sockets:
             connected, _ = await s.connect()
             assert connected
-        await kept_inbox.receive_json_from()  # snapshot
-        await gone_inbox.receive_json_from()
+        await sockets[1].receive_json_from()  # snapshots
+        await sockets[3].receive_json_from()
 
         await database_sync_to_async(sessions.revoke_sessions)(
-            user, keep_session_key=kept_client.session.session_key
+            user, keep_session_key=client_a.session.session_key
         )
 
-        for s in (gone_room, gone_inbox):
+        for s in sockets:
             message = await s.receive_output(timeout=2)
             assert message["type"] == "websocket.close"
-            assert message["code"] == 4401
-        for s in (kept_room, kept_inbox):
-            assert await s.receive_nothing(timeout=0.2)
-        for s in (kept_room, kept_inbox):
-            await s.disconnect()
+            assert message["code"] == 4001
+
+        # The kept session reconnects; the revoked one is refused with 4401.
+        again = socket_for("/inbox/", client_a)
+        assert (await again.connect())[0]
+        await again.disconnect()
+        refused, code = await socket_for("/inbox/", client_b).connect()
+        assert not refused
+        assert code == 4401
 
     async def test_other_users_sockets_stay_open(self, user, other):
         def login():
@@ -684,3 +693,94 @@ class TestSeedDemo:
         assert len(printed) == 10
         assert recovery.verify_and_consume("maya", printed[0]) == maya
         assert not recovery.status(User.objects.get(username="arjun"))["enabled"]
+
+
+@pytest.mark.django_db
+class TestFixes:
+    def test_sign_out_others_rotates_current_key(self, client, user):
+        client.force_login(user)
+        old_key = client.session.session_key
+        client.post(reverse("account:sign_out_others"))
+        assert client.session.session_key != old_key
+        assert not Session.objects.filter(pk=old_key).exists()
+        assert client.get(reverse("account:settings_security")).status_code == 200
+
+    def test_password_change_drops_old_cookie(self, client, user):
+        client.force_login(user)
+        old_key = client.session.session_key
+        client.post(
+            reverse("account:security_password"),
+            {
+                "old_password": PASSWORD,
+                "new_password1": NEW_PASSWORD,
+                "new_password2": NEW_PASSWORD,
+            },
+        )
+        assert not Session.objects.filter(pk=old_key).exists()
+
+    def test_revoke_action_is_superuser_only(self, client, db, user):
+        from django.contrib.auth.models import Permission
+
+        recovery.generate(user)
+        staff = User.objects.create_user("clerk", is_staff=True, password=PASSWORD)
+        staff.user_permissions.add(
+            *Permission.objects.filter(
+                content_type__app_label="account",
+                content_type__model="recoverycode",
+                codename="view_recoverycode",
+            )
+        )
+        client.force_login(staff)
+        url = reverse("admin:account_recoverycode_changelist")
+        assert client.get(url).status_code == 200
+        assert "revoke_codes" not in client.get(url).content.decode()
+        one = RecoveryCode.objects.first()
+        client.post(url, {"action": "revoke_codes", "_selected_action": [one.pk]})
+        assert recovery.status(user)["enabled"]
+
+    def test_failed_recover_does_not_echo_code(self, client, user):
+        recovery.generate(user)
+        response = client.post(reverse("account:recover"), recover_data("zzzzz-yyyyy"))
+        assert response.status_code == 200
+        assert "zzzzz-yyyyy" not in response.content.decode()
+        assert "no-cache" in response["Cache-Control"]
+
+    def test_blocked_recover_does_not_echo_code(self, client, user):
+        for _ in range(5):
+            client.post(reverse("account:recover"), recover_data("aaaaa-aaaaa"))
+        response = client.post(reverse("account:recover"), recover_data("zzzzz-yyyyy"))
+        assert response.status_code == 429
+        assert "zzzzz-yyyyy" not in response.content.decode()
+
+    def test_password_change_outside_views_revokes(self, user):
+        victim = Client()
+        victim.force_login(user)
+        user.set_password(NEW_PASSWORD)
+        user.save()
+        assert Session.objects.count() == 0
+
+    def test_deactivation_revokes(self, user):
+        Client().force_login(user)
+        user.is_active = False
+        user.save()
+        assert Session.objects.count() == 0
+
+    def test_ordinary_saves_keep_sessions(self, user):
+        Client().force_login(user)
+        user.first_name = "Maya"
+        user.save()
+        user.save(update_fields=["last_login"])
+        user.save(update_fields=["password"])  # hash upgrade at sign-in
+        assert Session.objects.count() == 1
+
+    def test_revoke_failure_is_logged_not_raised(self, user, monkeypatch):
+        def boom(*args, **kwargs):
+            raise RuntimeError("down")
+
+        monkeypatch.setattr(sessions, "get_channel_layer", boom)
+        assert sessions.revoke_sessions(user) == 0
+
+    def test_reset_password_revoke_codes(self, user):
+        recovery.generate(user)
+        call_command("reset_password", "maya", "--revoke-codes", stdout=StringIO())
+        assert not recovery.status(user)["enabled"]
