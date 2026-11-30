@@ -53,6 +53,7 @@
 | #28 | dev-production-release | Phase 11a: production release |
 | #29 | dev-release-v1 | CHANGELOG: v1.0.0 release notes |
 | #30 | dev-recovery-codes | Phase 12a: recovery codes |
+| #31 | dev-test-hang-fix | Close leftover test sockets, test/job timeouts, release updates existing GitHub Release; v1.1.0 notes |
 
 ## Key decisions
 
@@ -166,3 +167,8 @@ Decided after P10d (29 Nov 2026):
 - (none open) The typing/room_updated question was settled by the
   security audit: room_updated goes to current members; typing is covered
   by the join-then-check order and after-commit revokes.
+
+
+## Releases
+- v1.0.0 tag (cfd8dce): release run cancelled (test hung 6 h); no image.
+- v1.1.0: first release image (recovery codes + hang fix); user tags after #31.
