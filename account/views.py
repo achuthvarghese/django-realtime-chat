@@ -416,6 +416,17 @@ def totp_setup(request):
     return redirect("account:settings_security")
 
 
+def _confirm_with_codes(user, code):
+    """Turn 2FA on and, if the user has no recovery codes, make a set, in
+    one transaction: 2FA is never left on without a way back in. Returns
+    (True, codes or None), or None when the code is wrong."""
+    with transaction.atomic():
+        if not totp.confirm(user, code):
+            return None
+        codes = None if recovery.status(user)["enabled"] else recovery.generate(user)
+    return True, codes
+
+
 @sensitive_post_parameters()
 @login_required
 @require_POST
@@ -428,13 +439,11 @@ def totp_confirm(request):
         if throttle.is_blocked(request, request.user.username, scope=TWO_FA_SCOPE):
             form.add_error(None, TOO_MANY)
             status = 429
-        elif totp.confirm(request.user, form.cleaned_data["code"]):
+        elif confirmed := _confirm_with_codes(request.user, form.cleaned_data["code"]):
+            _, codes = confirmed
             message = "Authenticator app turned on. Other devices were signed out."
-            if not recovery.status(request.user)["enabled"]:
-                request.session[NEW_CODES_KEY] = {
-                    "codes": recovery.generate(request.user),
-                    "at": time.time(),
-                }
+            if codes:
+                request.session[NEW_CODES_KEY] = {"codes": codes, "at": time.time()}
                 message += " Save your new recovery codes below."
             _sign_out_others(request)
             messages.success(request, message)

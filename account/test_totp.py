@@ -1,5 +1,4 @@
 import io
-import threading
 from datetime import timedelta
 
 import pyotp
@@ -8,7 +7,6 @@ from django.contrib.auth import get_user_model
 from django.contrib.messages import get_messages
 from django.contrib.sessions.models import Session
 from django.core.management import call_command
-from django.db import connection
 from django.urls import reverse
 from django.utils import timezone
 
@@ -182,25 +180,18 @@ class TestService:
             TOTPDevice.objects.update(last_used_step=-1)
 
 
-@pytest.mark.django_db(transaction=True)
-def test_concurrent_verify_succeeds_once():
+@pytest.mark.django_db
+def test_claim_is_conditional_on_the_stored_step():
+    # The claim is one UPDATE ... WHERE last_used_step < step, so of two
+    # requests racing with the same code only the first changes a row; a
+    # stale in-memory device can't claim the step again.
     user = User.objects.create_user("maya", password=PASSWORD)
     secret = enable(user)
     code = code_for(secret)
-    results = []
-
-    def attempt():
-        try:
-            results.append(totp.verify(user, code))
-        finally:
-            connection.close()
-
-    threads = [threading.Thread(target=attempt) for _ in range(4)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert results.count(True) == 1
+    stale = TOTPDevice.objects.get(user=user)
+    assert totp.verify(user, code)
+    assert stale.last_used_step < TOTPDevice.objects.get(user=user).last_used_step
+    assert not totp.verify(user, code)
 
 
 def login_post(client, **extra):

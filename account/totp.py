@@ -26,7 +26,7 @@ import pyotp
 import segno
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from account.models import TOTPDevice
@@ -119,13 +119,22 @@ def pending_device(user):
 def start_setup(user):
     """Create (or replace) the pending device with a new key. Raises
     ValueError when 2FA is already on."""
-    with transaction.atomic():
-        if TOTPDevice.objects.filter(user=user, confirmed_at__isnull=False).exists():
-            raise ValueError("Authenticator app is already on.")
-        TOTPDevice.objects.filter(user=user, confirmed_at__isnull=True).delete()
-        return TOTPDevice.objects.create(
-            user=user, secret=_encrypt(pyotp.random_base32())
-        )
+    for attempt in range(2):
+        try:
+            with transaction.atomic():
+                if TOTPDevice.objects.filter(
+                    user=user, confirmed_at__isnull=False
+                ).exists():
+                    raise ValueError("Authenticator app is already on.")
+                TOTPDevice.objects.filter(user=user, confirmed_at__isnull=True).delete()
+                return TOTPDevice.objects.create(
+                    user=user, secret=_encrypt(pyotp.random_base32())
+                )
+        except IntegrityError:
+            # A second setup request (a double click) created the row
+            # between our delete and create. Try once more; then keep theirs.
+            if attempt:
+                return TOTPDevice.objects.get(user=user)
 
 
 def provisioning_uri(user, secret):
