@@ -11,7 +11,10 @@ Tests run with `realtime_chat.settings_test`, which fills in a test secret key,
 turns debug off, turns off the HTTPS redirect, forces the in-memory channel
 layer, skips WhiteNoise and uses a fast password hasher. No `.env` or Redis is
 needed. `conftest.py` clears the Django cache before and after every test,
-since the rate limits live there.
+since the rate limits live there, and closes any WebSocket communicator a test
+left open, so a forgotten socket can't stall the next test. `pytest-timeout`
+fails a test that runs longer than 120 seconds and prints every thread's stack
+(set in `pyproject.toml`).
 
 Two switches run the same suite against other services:
 

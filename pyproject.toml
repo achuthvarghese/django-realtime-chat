@@ -12,3 +12,6 @@ python_files = ["tests.py", "test_*.py", "*_tests.py"]
 addopts = "-ra"
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+# A hung test fails with a stack dump instead of stalling CI for hours.
+timeout = 120
+timeout_method = "thread"

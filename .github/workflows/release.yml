@@ -19,6 +19,7 @@ jobs:
   image:
     needs: checks
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -68,6 +69,7 @@ jobs:
   github_release:
     needs: image
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -93,7 +95,14 @@ jobs:
         run: |
           flags=()
           [[ "$VERSION" == *-* ]] && flags+=(--prerelease)
-          gh release create "$GITHUB_REF_NAME" \
-            --title "Relay $VERSION" \
-            --notes-file release-notes.md \
-            --verify-tag "${flags[@]}"
+          # A release made by hand for this tag is updated, not duplicated.
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" \
+              --title "Relay $VERSION" \
+              --notes-file release-notes.md "${flags[@]}"
+          else
+            gh release create "$GITHUB_REF_NAME" \
+              --title "Relay $VERSION" \
+              --notes-file release-notes.md \
+              --verify-tag "${flags[@]}"
+          fi
