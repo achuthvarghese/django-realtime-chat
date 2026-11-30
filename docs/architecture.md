@@ -37,7 +37,7 @@ flowchart LR
 | App | Responsibility | Key files |
 | --- | --- | --- |
 | `core` | Design system, base template, theme options, home page, error pages, style guide, the shared rate limit, the health check, deployment checks | `theme.py`, `context_processors.py`, `ratelimit.py`, `clientip.py`, `checks.py`, `views.py` (`healthz`), `static/core/`, `templates/core/` |
-| `account` | Sign in, create account, sign out, settings, saved appearance | `forms.py`, `views.py`, `models.py` (`Preference`) |
+| `account` | Sign in, create account, sign out, settings, saved appearance, recovery codes, revoking sessions | `forms.py`, `views.py`, `models.py` (`Preference`, `RecoveryCode`), `recovery.py`, `sessions.py`, `signals.py`, `throttle.py`, `management/commands/reset_password.py` |
 | `chat` | Rooms, messages, chat screen, starting chats, history, presence, unread | `models.py`, `views.py`, `services.py`, `presenters.py`, `presence.py`, `channels/consumers.py` |
 | `realtime_chat` | Settings, URL and WebSocket routing, ASGI/WSGI entry points | `settings.py`, `urls.py`, `asgi.py` |
 
@@ -276,12 +276,21 @@ ones never count against the user.
 | Failed sign-ins, 5 per 15 minutes per account | `login:user:<normalised username>` | `account/throttle.py` (used by `UserLoginForm` and the admin login, `account/admin.py`) |
 | Failed sign-ins, 20 per 15 minutes per client address | `login:ip:<client address>` | `account/throttle.py` |
 | Sign-up attempts, 10 per hour | `signup:<client address>` (every POST counts) | `account/views.py: user_signup` |
+| Failed recovery-code resets, 5 per 15 minutes per username | `recover:user:<normalised username>` | `account/views.py: recover` (`account/throttle.py`, scope `recover`) |
+| Failed recovery-code resets, 20 per 15 minutes per client address | `recover:ip:<client address>` | `account/views.py: recover` |
 | Write frames, 20 per 10 seconds | `ws:write:<user id>` (all of the user's sockets) | `chat/channels/consumers.py: allow_write` |
 
 A refused write frame gets a `429` error frame. A socket that sends 20 refused
 write frames without an accepted one in between is closed with `4429`. A
 refused sign-in shows the same message as a wrong password, and a refused
-sign-up gets HTTP `429` with the form.
+sign-up gets HTTP `429` with the form. A wrong current password on the
+Recovery codes form counts as a failed sign-in.
+
+A refused recovery-code reset gets HTTP `429` and "Too many attempts. Please
+try again later." The recovery counters are separate from the sign-in ones.
+The form checks the password rules first, so those errors never count. The
+limit is checked next, and only then is the code looked at. Each wrong code
+counts as one failure.
 
 Sign-in counts failures only. The username is normalised first (trimmed, lower
 case, runs of spaces or underscores merged into one underscore), so spelling
@@ -299,6 +308,57 @@ use `socket_timeout` 10 seconds (`REDIS_SOCKET_TIMEOUT`). The channel layer
 waits up to 5 seconds on each blocking pop, and redis-py 8 times out a read at
 5 seconds by default. An idle socket could then fail with `TimeoutError`. Keep
 the socket timeout above the blocking pop when you change either.
+
+## Recovery codes
+
+`account/recovery.py` holds the logic; the data is described in
+[data-model.md](./data-model.md#accountrecoverycode).
+
+- `generate(user)` replaces the user's set with 10 new codes and returns them
+  in plain text. The plain codes are never stored, so they can't be shown
+  again later. The user row is locked (`select_for_update`) and the old rows
+  are deleted and the new ones inserted in one transaction, so two requests
+  can't leave a mix of sets.
+- `verify_and_consume(username, code)` looks up the hash with one query and
+  claims the code with a conditional update (`used_at IS NULL`). Two requests
+  with the same code: one claims it, the other gets nothing. It returns `None`
+  for an unknown or inactive user, a wrong code, a used code or no codes. The
+  hash is always computed, so the timing doesn't reveal which case it was.
+- The key is `RECOVERY_CODE_KEY` (`DJANGO_RECOVERY_CODE_KEY`) when set, and
+  otherwise a SHA-256 digest of `SECRET_KEY`. Rotating `SECRET_KEY` without
+  setting the key invalidates every code. See [setup.md](./setup.md#environment-variables).
+- Codes are compared after lowercasing and removing spaces and dashes.
+
+## Signing out other sessions
+
+`account/sessions.py: revoke_sessions(user, keep_session_key=None)` does two
+things: it deletes the user's other database sessions, and it sends
+`session.revoked` to the group `user_<pk>`, which closes every socket of the
+user with `4001` (see [websocket-protocol.md](./websocket-protocol.md#session-changes-4001)).
+Failures are logged, not raised, because the password is already saved.
+
+- The session table has no user column, so `revoke_sessions` scans every
+  unexpired session and decodes it. That is fine at self-hosted scale;
+  revisit it if a deployment has very many live sessions.
+- Views that keep the current browser signed in (Change password, "Sign out
+  other devices", the recovery reset) pass the current session key as
+  `keep_session_key`. Before that, they rotate the key
+  (`update_session_auth_hash` or `request.session.cycle_key()`), so a copy of
+  the old cookie stops working.
+- `account/signals.py` runs the same revoke on any `User` save that changes
+  the password or turns off `is_active`. That covers the admin, a shell and
+  `changepassword`. Code that saves on purpose inside a view wraps the save in
+  `sessions.handling_revocation()` and calls `revoke_sessions` itself.
+- A save with `update_fields=["password"]` alone is treated as Django's
+  automatic hash upgrade at sign-in and is ignored by the hook. Code that saves
+  only the password on purpose must call `revoke_sessions` itself, as the
+  `reset_password` command and the recovery reset do.
+- Both socket types join `user_<pk>` before they are accepted, and leave it
+  on disconnect. Nothing else in the protocol changes.
+- New recovery codes wait in the session only for the redirect after they are
+  created (the Post/Redirect/Get pattern), for at most 5 minutes. The next
+  Security page shows them once and removes them; any other Settings page
+  drops them unseen. The page is sent with `Cache-Control: no-store`.
 
 ## Health check
 
@@ -346,6 +406,8 @@ visitor then shares one address for the address-based limits. The admin lives at
 | Concern | Where it's handled |
 | --- | --- |
 | Signed-in only | `login_required` on views; consumers close with `4401` for anonymous users |
+| Sessions after a password change | Every other session is deleted and the user's sockets close with `4001`; see [Signing out other sessions](#signing-out-other-sessions) |
+| Recovery codes | Only a keyed hash is stored (HMAC-SHA256), codes are one-time and a reset signs out every other session. See [Recovery codes](#recovery-codes) |
 | Brute force and flooding | Sign-in (5 per account, 20 per address), sign-up (10 per hour per address) and socket writes (20 per 10 seconds per user) are rate limited; see [Rate limits](#rate-limits). Refusals use the same messages as ordinary errors |
 | Client address | `REMOTE_ADDR`, or `CF-Connecting-IP` only when `RELAY_TRUST_CLOUDFLARE` is on and the peer is in `RELAY_TRUSTED_PROXIES`. `X-Forwarded-For` is never trusted |
 | Browser scripts and styles | A Content-Security-Policy header limits scripts, styles, fonts and connections to the site (plus Google Fonts and WebSockets) |

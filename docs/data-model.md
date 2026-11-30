@@ -255,3 +255,41 @@ choice (or picks a palette during signup). Saves write only the fields that
 changed (`update_or_create`), so Appearance in one tab and Notifications in
 another can't undo each other. `Preference.for_user(user)` returns the saved row or an
 unsaved one holding the defaults.
+
+## `account.RecoveryCode`
+
+One one-time [recovery code](./architecture.md#recovery-codes). Only a keyed
+hash is stored; the code itself is shown once, when it is generated. Migration
+`account/0004_recoverycode` creates the table and changes no data.
+
+| Field | Values | Default |
+| --- | --- | --- |
+| `user` | Foreign key to `auth.User`, `related_name="recovery_codes"`, `CASCADE` (deleting the user deletes the codes) | |
+| `code_hash` | 64 hex characters: HMAC-SHA256 of the normalised code (lower case, no spaces or dashes) | |
+| `created_at` | When the set was made. The ten codes of one set share it | now |
+| `used_at` | When the code was used | null (unused) |
+
+Constraints and index:
+
+- `UniqueConstraint` on `code_hash` (`recoverycode_hash_uniq`), so one hash
+  can't appear twice.
+- Index on `(user, used_at)` (`recoverycode_user_used`) for the counts and the
+  lookup of unused codes.
+
+The key is `RECOVERY_CODE_KEY` (env `DJANGO_RECOVERY_CODE_KEY`) when it is set.
+Otherwise the key is derived from `SECRET_KEY`. Codes are hashed with the key in
+force when they are made, so **rotating `SECRET_KEY` without a set
+`RECOVERY_CODE_KEY` invalidates every code**. Setting the key for the first time
+does the same for codes made before it.
+
+State rules:
+
+- A user is opted in while they have any rows, used or not. No rows means
+  recovery codes are off.
+- "N left" counts the rows with `used_at` null.
+- Generating a set replaces the user's rows in one transaction, after locking
+  the user row. Turning codes off deletes them all.
+- A code is used with one conditional update (`used_at` is null), so two
+  requests with the same code can't both succeed.
+- Codes are never shown in the admin. The admin list is read-only
+  (see [deploy.md](./deploy.md#reset-a-users-password)).

@@ -31,6 +31,7 @@ RELAY_TEST_REDIS_URL=redis://localhost:6379/0 pytest
 | --- | --- |
 | `account/tests.py` | Login, signup, logout, `next` redirects, validation, the auth screens, settings sections, saved appearance, username rules and the rename migration, case-insensitive sign-in, account menu |
 | `core/tests.py` | Theme options, palette keys in sync across Python/CSS/JS, base template, error pages, home page, demo data seeding (including the seeded reactions, mentions and "@" counts, and the seeded mutes and notification settings with Maya's tab title sum of 7) |
+| `account/test_recovery.py` | Recovery codes: generating and consuming codes (format, one-time use, normalising, the set replacing the old one), the reset page (success, the generic failure, rate limits, password errors not counting), the Security page (create, regenerate, turn off, wrong password, no-store, the old address), signing out other sessions and sockets (sessions deleted, the current one kept, both socket types close with `4001`), `reset_password`, the admin (password change signs out, read-only list, superuser-only revoke) and `seed_demo` printing codes |
 | `core/test_production.py` | The health check, the version label, client addresses, the sign-in, sign-up and socket write limits, production settings, the deployment checks and the Redis timeout, listed below |
 | `chat/test_mute.py` | Mute and Settings → Notifications, listed below |
 | `chat/test_notifications.py` | Browser notifications, listed below |

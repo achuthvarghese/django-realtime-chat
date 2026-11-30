@@ -3,6 +3,58 @@
 Changes are grouped by rework phase. Each phase lands as its own pull request
 into `master`.
 
+## Phase 12a: recovery codes
+
+Forgot your password? Recovery codes let you set a new one yourself, without an
+operator. Turn them on in Settings → Security, keep the ten codes somewhere
+safe, and use one on the sign-in page under "Forgot password?". Password reset
+by email is not part of this phase. Start with
+[screens.md](./docs/screens.md#recover-account).
+
+### Added
+- Recovery codes, opt-in, in Settings → Security (`/account/settings/security/`).
+  A set is ten one-time codes such as `k3m9x-7q2fh`. Only a keyed hash
+  (HMAC-SHA256) is stored, and a set is shown once. Creating, regenerating or
+  turning off codes needs the current password.
+- `/account/recover/` (`account:recover`): reset a password with a username, a
+  code and a new password. The code is used up, every other session is signed
+  out, and the browser is signed in. Failures give one message, "That username
+  and code don't match.", and 5 failures per username or 20 per address in 15
+  minutes give HTTP `429`.
+- "Forgot password?" link on the sign-in page.
+- "Set up recovery codes" banner on the other Settings pages while the account
+  has no codes. Dismissing it applies to this browser only.
+- Settings → Security card "Sign out other devices" (`/account/settings/security/sign-out-others/`).
+- Signing out of other sessions: changing a password, a recovery reset, "Sign
+  out other devices", a password change in the admin, or deactivating a user
+  deletes the other sessions and closes their sockets with `4001`. The page
+  reconnects at once, and a revoked session gets `4401`.
+- `python manage.py reset_password <username> [--revoke-codes]`: sets a random
+  temporary password, printed once, and signs the user out everywhere.
+- Admin: recovery codes are a read-only list, and superusers can run the
+  "Revoke codes" action. Setting a password in the admin signs that user out of
+  other sessions.
+- `seed_demo` gives `maya` a set of codes and prints them once.
+- `DJANGO_RECOVERY_CODE_KEY` (optional) keys the code hashes. Without it, the
+  key comes from `DJANGO_SECRET_KEY`.
+- Migration `account/0004_recoverycode` (`account_recoverycode` table, no data).
+
+### Changed
+- Settings section "Password" is now "Security", at `/account/settings/security/`.
+  The old address `/account/settings/password/` redirects there with `301`. A
+  POST to it still changes the password.
+- Changing your password now also closes your other devices' open sockets
+  (`4001`) and deletes their session rows. This browser stays signed in.
+- The room and inbox sockets join a per-user group, and close with `4001`
+  (`SESSION_CHANGED`) when the user's sessions are revoked. The client reconnects
+  at once.
+
+### Fixed
+- None.
+
+### Removed
+- `account/templates/account/settings/password.html`, replaced by `security.html`.
+
 ## v1.0.0 (2026-11-29)
 
 The first release of Relay, a real-time chat app you can run on your own

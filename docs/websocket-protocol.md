@@ -52,10 +52,30 @@ it doesn't return to the list by itself.
 
 | Code | Meaning | Client behaviour |
 | --- | --- | --- |
-| `4401` | Not signed in | Room socket: the page goes to sign-in. Inbox socket: no reconnect |
+| `4001` | The user's sessions changed (see below) | Room and inbox sockets: reconnect at once, with the browser's current cookie |
+| `4401` | Not signed in, or the session was revoked | Room socket: the page goes to sign-in. Inbox socket: no reconnect |
 | `4403` | Not a member of the room any more | Room socket: "You're no longer in" pane |
 | `4404` | Room unknown or deleted | Room socket: "was deleted" pane |
 | `4429` | Too many refused write frames (flood) | The page shows offline and waits 10 seconds before it reconnects (other closes back off from 1 to 15 seconds) |
+
+### Session changes (`4001`)
+
+Every room and inbox socket of a user joins the group `user_<pk>` when it
+connects, before it is accepted (`chat/realtime.py: user_group`). When the
+user's sessions are revoked, the server sends `session.revoked` to that group.
+Every open socket of the user then closes with `4001`, including the socket
+in the browser that made the change. The revoke happens when:
+
+- the password is changed in Settings → Security, or by a recovery code
+  reset (the current browser keeps its session);
+- "Sign out other devices" is used (the current browser keeps its session);
+- the password is changed or the account is deactivated outside Relay's
+  views, for example in the admin or by `reset_password`.
+
+The browser reconnects at once. If its session is still valid, the socket
+opens again. If the session was revoked, the connection is refused with
+`4401`, and the room page goes to sign-in. There is no separate frame for this:
+the close code is the signal.
 
 Codes 4000 to 4999 are reserved for applications, and these are Relay's.
 

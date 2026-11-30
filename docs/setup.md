@@ -56,6 +56,7 @@ root is loaded automatically; real environment variables take precedence.
 | `DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS` | `true` | Whether the HSTS header covers subdomains. |
 | `DJANGO_ADMIN_PATH` | `admin/` | URL prefix of the Django admin. Must end with `/`. |
 | `DJANGO_SESSION_COOKIE_AGE` | `1209600` (14 days) | Session lifetime in seconds. |
+| `DJANGO_RECOVERY_CODE_KEY` | unset | Key for hashing [recovery codes](./architecture.md#recovery-codes). Unset, the key is derived from `DJANGO_SECRET_KEY`, so rotating the secret key invalidates every code. Set it to a random value (`python3 -c "import secrets; print(secrets.token_urlsafe(50))"`) and keep it when you rotate `DJANGO_SECRET_KEY`. Setting or changing it invalidates the codes made under the old key. |
 | `DJANGO_CONN_MAX_AGE` | `0` | Seconds a Postgres connection is kept open. `0` opens a new connection per request. Used only with `DATABASE_URL`; `60` is a common choice. |
 | `DATABASE_URL` | unset | A `postgres://` (or `postgresql://`) URL. Switches the database from SQLite to Postgres. |
 | `RELAY_VERSION` | `dev` | The release label shown in Settings and `/healthz`. The production image sets it. |
@@ -154,6 +155,8 @@ one process. Each limit is a sliding window; the details are in
 | Failed sign-ins: 5 in 15 minutes | Account (username, normalised: trimmed, lower case, spaces and underscores merged) | Sign-in refused with the usual "Please check your credentials." even for the right password |
 | Failed sign-ins: 20 in 15 minutes | Client address | Same refusal, for every account from that address |
 | Sign-up attempts: 10 in an hour | Client address | Form shows "Too many attempts. Please try again later." with HTTP `429` |
+| Failed recovery-code resets: 5 in 15 minutes | Account (username, normalised as above) | Reset refused with HTTP `429` "Too many attempts. Please try again later." |
+| Failed recovery-code resets: 20 in 15 minutes | Client address | Same refusal, for every account from that address |
 | Write frames (`save_message`, `edit_message`, `delete_message`, `clear_room`): 20 in 10 seconds | User, across all sockets | Error frame `429` "Slow down". A socket that keeps sending is closed with `4429`; the page waits 10 seconds before it reconnects |
 
 The admin sign-in (`DJANGO_ADMIN_PATH`) shares the sign-in counters, so a failure
@@ -206,3 +209,10 @@ muted after the upgrade). On SQLite it is a plain `ADD COLUMN`.
 `account/0003_notification_preferences` adds the five `notify_*` fields to
 `Preference`, all on, so existing users get every notification event; on
 SQLite it rebuilds the small preference table.
+
+`account/0004_recoverycode` creates the `account_recoverycode` table for
+[recovery codes](./data-model.md#accountrecoverycode). It changes no data:
+nobody has codes until they create a set. The Settings section "Password" is
+now "Security" (`/account/settings/security/`); the old address redirects.
+Set `DJANGO_RECOVERY_CODE_KEY` before you rotate `DJANGO_SECRET_KEY` (see the
+[environment variables](#environment-variables)).
