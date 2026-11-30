@@ -48,6 +48,8 @@ by email is not part of this phase. Start with
 - The room and inbox sockets join a per-user group, and close with `4001`
   (`SESSION_CHANGED`) when the user's sessions are revoked. The client reconnects
   at once.
+- Sign-up attempts are limited to 5 per hour per address (was 10), as planned
+  in phase 11a.
 
 ### Fixed
 - None.

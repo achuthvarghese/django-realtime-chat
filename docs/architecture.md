@@ -275,7 +275,7 @@ ones never count against the user.
 | --- | --- | --- |
 | Failed sign-ins, 5 per 15 minutes per account | `login:user:<normalised username>` | `account/throttle.py` (used by `UserLoginForm` and the admin login, `account/admin.py`) |
 | Failed sign-ins, 20 per 15 minutes per client address | `login:ip:<client address>` | `account/throttle.py` |
-| Sign-up attempts, 10 per hour | `signup:<client address>` (every POST counts) | `account/views.py: user_signup` |
+| Sign-up attempts, 5 per hour | `signup:<client address>` (every POST counts) | `account/views.py: user_signup` |
 | Failed recovery-code resets, 5 per 15 minutes per username | `recover:user:<normalised username>` | `account/views.py: recover` (`account/throttle.py`, scope `recover`) |
 | Failed recovery-code resets, 20 per 15 minutes per client address | `recover:ip:<client address>` | `account/views.py: recover` |
 | Write frames, 20 per 10 seconds | `ws:write:<user id>` (all of the user's sockets) | `chat/channels/consumers.py: allow_write` |
@@ -408,7 +408,7 @@ visitor then shares one address for the address-based limits. The admin lives at
 | Signed-in only | `login_required` on views; consumers close with `4401` for anonymous users |
 | Sessions after a password change | Every other session is deleted and the user's sockets close with `4001`; see [Signing out other sessions](#signing-out-other-sessions) |
 | Recovery codes | Only a keyed hash is stored (HMAC-SHA256), codes are one-time and a reset signs out every other session. See [Recovery codes](#recovery-codes) |
-| Brute force and flooding | Sign-in (5 per account, 20 per address), sign-up (10 per hour per address) and socket writes (20 per 10 seconds per user) are rate limited; see [Rate limits](#rate-limits). Refusals use the same messages as ordinary errors |
+| Brute force and flooding | Sign-in (5 per account, 20 per address), sign-up (5 per hour per address) and socket writes (20 per 10 seconds per user) are rate limited; see [Rate limits](#rate-limits). Refusals use the same messages as ordinary errors |
 | Client address | `REMOTE_ADDR`, or `CF-Connecting-IP` only when `RELAY_TRUST_CLOUDFLARE` is on and the peer is in `RELAY_TRUSTED_PROXIES`. `X-Forwarded-For` is never trusted |
 | Browser scripts and styles | A Content-Security-Policy header limits scripts, styles, fonts and connections to the site (plus Google Fonts and WebSockets) |
 | Transport | Outside debug: HTTPS redirect, HSTS, secure cookies; see [Deployment checks and HTTPS](#deployment-checks-and-https) |

@@ -46,7 +46,7 @@ RELAY_TEST_REDIS_URL=redis://localhost:6379/0 pytest
 | `TestClientIp` | `REMOTE_ADDR` by default; `CF-Connecting-IP` only when `RELAY_TRUST_CLOUDFLARE` is on and the peer is in `RELAY_TRUSTED_PROXIES`; a header from any other peer is ignored; the trusted list is configurable; a malformed header falls back; `X-Forwarded-For` is never used |
 | `TestLoginThrottle` | Five failures lock an account for 15 minutes, with the usual message; spelling variants of a name share one counter; 20 failures lock an address; other accounts on the address are unaffected; successful sign-ins don't count; the window expires |
 | `TestAdminLoginThrottle` | The admin sign-in is refused after the limit, even with the right password, and shares the site's failure counters |
-| `TestSignupThrottle` | The eleventh attempt from one address in an hour is refused with `429`; another address is unaffected |
+| `TestSignupThrottle` | The sixth attempt from one address in an hour is refused with `429`; another address is unaffected |
 | `TestSocketWriteThrottle` | A flood gets `429` "Slow down" and then the socket closes with `4429`; other frames aren't throttled |
 | `TestProductionSettings` | Defaults and environment overrides for HSTS, the HTTPS redirect, cookies and the session age; debug has no hardening; SQLite uses WAL; `DATABASE_URL` switches to Postgres and must be a postgres URL; Postgres connections aren't kept open by default (`DJANGO_CONN_MAX_AGE=0`); the Redis socket timeout is above the blocking pop |
 | `TestContentSecurityPolicy` | The header is set outside debug and can be replaced with `DJANGO_CSP`; the middleware adds it; templates have no inline scripts or styles |
