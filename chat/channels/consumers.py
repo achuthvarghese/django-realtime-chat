@@ -18,7 +18,7 @@ from chat.presenters import (
     message_data,
     reactions_for_message,
 )
-from chat.realtime import inbox_group, room_group
+from chat.realtime import inbox_group, room_group, user_group
 from core import ratelimit
 
 MAX_MESSAGE_LENGTH = 4000
@@ -72,6 +72,32 @@ WRITE_FRAMES = {
 }
 
 
+def join_user_group(consumer):
+    """Listen for this user's session revocations (see account/sessions.py)."""
+    consumer.user_group_name = user_group(consumer.user.pk)
+    async_to_sync(consumer.channel_layer.group_add)(
+        consumer.user_group_name, consumer.channel_name
+    )
+
+
+def leave_user_group(consumer):
+    name = getattr(consumer, "user_group_name", None)
+    if name:
+        async_to_sync(consumer.channel_layer.group_discard)(
+            name, consumer.channel_name
+        )
+
+
+def close_if_revoked(consumer, event):
+    """The user's sessions were revoked: close unless this socket belongs to
+    the session that was kept."""
+    session = consumer.scope.get("session")
+    key = getattr(session, "session_key", None)
+    if event.get("keep") and key == event["keep"]:
+        return
+    consumer.close(code=CloseCode.UNAUTHENTICATED)
+
+
 class ChatConsumer(WebsocketConsumer):
     """One WebSocket per open room.
 
@@ -111,9 +137,11 @@ class ChatConsumer(WebsocketConsumer):
             self.reject(403, "You are not a member of this room", CloseCode.FORBIDDEN)
             return
         self.room_group_name = group_name
+        join_user_group(self)
         self.accept()
 
     def disconnect(self, close_code):
+        leave_user_group(self)
         if self.room_group_name:
             async_to_sync(self.channel_layer.group_discard)(
                 self.room_group_name, self.channel_name
@@ -523,6 +551,9 @@ class ChatConsumer(WebsocketConsumer):
 
     # Channel layer events
 
+    def session_revoked(self, event):
+        close_if_revoked(self, event)
+
     def chat_response(self, event):
         # Events about one message carry the pks of the people who may see it
         # (never sent on to the client); everything else goes to every socket.
@@ -597,6 +628,7 @@ class InboxConsumer(WebsocketConsumer):
             return
         self.group_name = inbox_group(self.user.pk)
         async_to_sync(self.channel_layer.group_add)(self.group_name, self.channel_name)
+        join_user_group(self)
         self.accept()
         came_online = presence.open_connection(self.user, self.channel_name)
         if came_online:
@@ -604,6 +636,7 @@ class InboxConsumer(WebsocketConsumer):
         self.send_snapshot()
 
     def disconnect(self, close_code):
+        leave_user_group(self)
         if not self.group_name:
             return
         async_to_sync(self.channel_layer.group_discard)(
@@ -641,6 +674,9 @@ class InboxConsumer(WebsocketConsumer):
         )
 
     # Channel layer events
+
+    def session_revoked(self, event):
+        close_if_revoked(self, event)
 
     def inbox_presence(self, event):
         self.send(
