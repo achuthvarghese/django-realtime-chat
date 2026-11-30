@@ -68,13 +68,13 @@
     <div role="alert">{% for error in totp_disable_form.non_field_errors %}<p class="notice notice--error">{{ error }}</p>{% endfor %}</div>
     <form method="post" action="{% url 'account:totp_disable' %}" class="settings__form" novalidate>
         {% csrf_token %}
+        <p class="settings__hint">To turn it off, enter your current password and a code from your app or a recovery code. Other devices will be signed out.</p>
         {% include "account/partials/field.html" with field=totp_disable_form.password %}
         {% include "account/partials/field.html" with field=totp_disable_form.code %}
         <div><button class="btn btn--danger" type="submit">Turn off</button></div>
-        <p class="settings__hint">Needs your current password and a code from your app or a recovery code. Other devices are signed out.</p>
     </form>
     {% elif totp_setup %}
-    <p class="settings__hint">Scan the QR code with an authenticator app, or type the key in. Then enter the 6-digit code it shows to finish.</p>
+    <p class="settings__hint">Scan this QR code with your authenticator app, or enter the key by hand. Then type the 6-digit code it shows to turn it on.</p>
     <div class="totp-setup" data-totp-setup>
         <div class="totp-qr" role="img" aria-label="QR code for the authenticator app">{{ totp_setup.qr_svg|safe }}</div>
         <div class="totp-key">
@@ -92,7 +92,7 @@
         {% include "account/partials/field.html" with field=totp_confirm_form.code %}
         <div class="recovery-actions">
             <button class="btn btn--primary" type="submit">Turn on</button>
-            <button class="btn btn--ghost" type="submit" formaction="{% url 'account:totp_cancel' %}" formnovalidate>Cancel</button>
+            <button class="btn btn--ghost" type="submit" formaction="{% url 'account:totp_cancel' %}" formnovalidate>Cancel setup</button>
         </div>
     </form>
     {% else %}

@@ -363,7 +363,7 @@ class LoginVerifyForm(BaseForm):
     """Step two of sign-in: an authenticator code or a recovery code."""
 
     code = forms.CharField(
-        label="Code",
+        label="Authenticator or recovery code",
         max_length=64,
         widget=text_input(
             "one-time-code",
