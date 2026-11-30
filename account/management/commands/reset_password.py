@@ -13,6 +13,7 @@ import secrets
 
 from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 
 from account import recovery, sessions
 from account.usernames import tidy
@@ -36,10 +37,11 @@ class Command(BaseCommand):
         if user is None:
             raise CommandError(f"No user named {username!r}.")
         password = secrets.token_urlsafe(12)
-        user.set_password(password)
-        user.save(update_fields=["password"])
-        if revoke_codes:
-            recovery.revoke(user)
+        with transaction.atomic():
+            user.set_password(password)
+            user.save(update_fields=["password"])
+            if revoke_codes:
+                recovery.revoke(user)
         sessions.revoke_sessions(user)
         self.stderr.write(f"Password reset for {user.username}. Temporary password:")
         self.stdout.write(password)

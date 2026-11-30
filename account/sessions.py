@@ -1,16 +1,27 @@
 """Signing a user out of their other devices: delete their sessions and
 close their open sockets.
 
-Used after a password change or reset, and by "Sign out other devices".
-Sockets listen on the `user_<pk>` group (chat/realtime.py) and close with
-4401 unless they belong to the session to keep.
+Used after a password change or reset, when an account is deactivated, and by
+"Sign out other devices". Sockets of the user (room and inbox) listen on the
+`user_<pk>` group (chat/realtime.py) and ALL close with 4001 (session
+changed), including the current browser's: it reconnects with its cookie and
+gets in only if that session still exists, so a thief holding an old cookie
+gets 4401 instead. Callers that keep the current session rotate its key first
+(`request.session.cycle_key()`, or `update_session_auth_hash`).
 
 Finding a user's sessions means scanning every unexpired session row and
 decoding it, because the session table has no user column. That is fine at
 self-hosted scale; revisit if a deployment has very many live sessions.
+
+`user_changed` hooks (account/signals.py) call `revoke_sessions` for password
+or is_active changes made outside the views (admin, shell, `changepassword`).
+Code that revokes by itself, keeping a session, wraps the save in
+`handling_revocation()` so the hook stays out of the way.
 """
 
 import logging
+from contextlib import contextmanager
+from contextvars import ContextVar
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
@@ -22,34 +33,50 @@ from chat.realtime import user_group
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["revoke_sessions", "user_group"]
+__all__ = ["handling_revocation", "revoke_sessions", "user_group"]
+
+_handled = ContextVar("revocation_handled", default=False)
 
 
-def revoke_sessions(user, keep_session_key=None, keep_socket_key=None):
-    """Delete the user's sessions except `keep_session_key`, and tell their
-    sockets to close, except those of `keep_socket_key` (default: the same
-    key). The two differ after a password change, which gives the current
-    session a new key while its sockets still carry the old one. Returns how
-    many sessions were deleted."""
-    stale = [
-        session.pk
-        for session in Session.objects.filter(expire_date__gt=timezone.now()).iterator()
-        if session.pk != keep_session_key
-        and session.get_decoded().get(SESSION_KEY) == str(user.pk)
-    ]
-    Session.objects.filter(pk__in=stale).delete()
+@contextmanager
+def handling_revocation():
+    """Saves inside this block don't trigger the automatic revoke hook; the
+    caller calls `revoke_sessions` itself."""
+    token = _handled.set(True)
+    try:
+        yield
+    finally:
+        _handled.reset(token)
+
+
+def revocation_handled():
+    return _handled.get()
+
+
+def revoke_sessions(user, keep_session_key=None):
+    """Delete the user's sessions except `keep_session_key`, and close all of
+    their sockets. Returns how many sessions were deleted. Failures are
+    logged, not raised: this runs after the password is already saved."""
+    deleted = 0
+    try:
+        stale = [
+            session.pk
+            for session in Session.objects.filter(
+                expire_date__gt=timezone.now()
+            ).iterator()
+            if session.pk != keep_session_key
+            and session.get_decoded().get(SESSION_KEY) == str(user.pk)
+        ]
+        Session.objects.filter(pk__in=stale).delete()
+        deleted = len(stale)
+    except Exception:
+        logger.exception("Could not revoke sessions: user=%s", user.pk)
     try:
         layer = get_channel_layer()
         if layer is not None:
             async_to_sync(layer.group_send)(
-                user_group(user.pk),
-                {
-                    "type": "session.revoked",
-                    "keep": keep_socket_key or keep_session_key or "",
-                },
+                user_group(user.pk), {"type": "session.revoked"}
             )
     except Exception:
-        logger.exception(
-            "Could not notify sockets of revoked sessions: user=%s", user.pk
-        )
-    return len(stale)
+        logger.exception("Could not close sockets: user=%s", user.pk)
+    return deleted
