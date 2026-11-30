@@ -12,6 +12,7 @@ from django.core.checks import run_checks
 from django.test import RequestFactory, override_settings
 from django.urls import reverse
 
+from account.views import SIGNUP_LIMIT
 from chat.channels import consumers
 from chat.models import Room
 from chat.tests import make_communicator
@@ -245,17 +246,18 @@ class TestSignupThrottle:
             **extra,
         )
 
-    def test_eleventh_attempt_from_an_address_is_refused(self, client):
-        for n in range(10):
+    def test_sixth_attempt_from_an_address_is_refused(self, client):
+        assert SIGNUP_LIMIT == 5
+        for n in range(SIGNUP_LIMIT):
             assert self.post(client, n, REMOTE_ADDR="10.0.0.5").status_code == 302
             client.post(reverse("account:logout"))
-        response = self.post(client, 10, REMOTE_ADDR="10.0.0.5")
+        response = self.post(client, SIGNUP_LIMIT, REMOTE_ADDR="10.0.0.5")
         assert response.status_code == 429
         assert "Too many attempts" in response.content.decode()
-        assert not User.objects.filter(username="user10").exists()
+        assert not User.objects.filter(username=f"user{SIGNUP_LIMIT}").exists()
 
     def test_another_address_is_unaffected(self, client):
-        for n in range(10):
+        for n in range(SIGNUP_LIMIT):
             self.post(client, n, REMOTE_ADDR="10.0.0.5")
             client.post(reverse("account:logout"))
         assert self.post(client, 99, REMOTE_ADDR="10.0.0.6").status_code == 302

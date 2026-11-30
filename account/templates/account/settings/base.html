@@ -27,9 +27,15 @@
             <h1>{% block heading %}{% endblock %}</h1>
         </header>
         {% include "core/partials/notices.html" %}
+        {% if recovery_missing and section != "security" %}
+        <div class="notice notice--info recovery-banner" data-recovery-banner>
+            <p class="recovery-banner__text"><a href="{% url 'account:settings_security' %}">Set up recovery codes</a> to get back in if you forget your password.</p>
+            <button class="btn btn--ghost btn--sm recovery-banner__dismiss" type="button" aria-label="Dismiss recovery codes reminder" data-recovery-banner-dismiss>Dismiss</button>
+        </div>
+        {% endif %}
         {% block section %}{% endblock %}
     </main>
 </div>
 {% endblock %}
 
-{% block scripts %}<script src="{% static 'account/js/auth.js' %}" defer></script>{% endblock %}
+{% block scripts %}<script src="{% static 'account/js/auth.js' %}" defer></script><script src="{% static 'account/js/recovery.js' %}" defer></script>{% endblock %}

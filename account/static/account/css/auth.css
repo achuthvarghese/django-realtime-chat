@@ -60,6 +60,14 @@
 .auth__form { display: flex; flex-direction: column; gap: var(--space-3); }
 .auth__form .btn--primary { margin-top: var(--space-2); min-height: 42px; }
 .auth__alt { font-size: var(--text-sm); text-align: center; color: var(--chrome-fg); }
+.auth__help { font-size: var(--text-sm); color: var(--chrome-fg); }
+.auth__code-hint { margin-top: calc(var(--space-2) * -1); }
+.field__errors { margin: 0; padding-left: var(--space-4); }
+.auth__forgot { align-self: flex-end; font-size: var(--text-sm); color: var(--chrome-fg); }
+.auth__forgot:hover { color: var(--chrome-strong); }
+@media (pointer: coarse) {
+    .auth__forgot { display: inline-flex; align-items: center; min-height: 44px; }
+}
 .auth .theme-menu .btn--ghost { color: var(--chrome-strong); border-color: color-mix(in srgb, var(--chrome-fg) 35%, transparent); }
 
 .auth__now-mobile {

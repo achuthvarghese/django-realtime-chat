@@ -28,6 +28,9 @@ when the speaker changes.
   direct messages, mentions, replies and reactions while Relay is in a
   background tab. Choose the events, and whether they show message text, in
   Settings.
+- **Account recovery**: opt-in recovery codes let you reset a forgotten
+  password yourself. Changing a password signs out your other devices. See
+  [Recover account](./docs/screens.md#recover-account).
 - **Infinite scroll** through history, 50 messages at a time.
 - **Presence, typing and unread**: online dots, "… is typing…", per-room unread
   badges and a count in the tab title.
@@ -97,7 +100,7 @@ Background notes: [Channels setup][config_channels.md],
 ## Project layout
 
 ```
-account/            sign in, create account, sign out, settings, Preference model
+account/            sign in, create account, sign out, settings, recovery codes, Preference model
 chat/               rooms, messages, chat screen, starting chats, history
 chat/channels/      ChatConsumer (one room) and InboxConsumer (presence, activity)
 chat/presence.py    online status, unread and mention counts

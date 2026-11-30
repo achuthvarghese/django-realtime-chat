@@ -219,7 +219,7 @@ class TestSettings:
             "account:settings_profile",
             "account:appearance",
             "account:notifications",
-            "account:settings_password",
+            "account:settings_security",
         ],
     )
     def test_each_section_renders_with_nav(self, client, user, name):
@@ -229,7 +229,7 @@ class TestSettings:
             "/account/settings/profile/",
             "/account/settings/appearance/",
             "/account/settings/notifications/",
-            "/account/settings/password/",
+            "/account/settings/security/",
         ):
             assert f'href="{url}"' in html
         assert 'aria-current="page"' in html
@@ -273,7 +273,7 @@ class TestSettings:
         client.force_login(user)
         new = "an0ther-Strong-pass"
         response = client.post(
-            reverse("account:settings_password"),
+            reverse("account:security_password"),
             {
                 "old_password": PASSWORD,
                 "new_password1": new,
@@ -283,19 +283,19 @@ class TestSettings:
         assert response.status_code == 302
         user.refresh_from_db()
         assert user.check_password(new)
-        assert client.get(reverse("account:settings_password")).status_code == 200
+        assert client.get(reverse("account:settings_security")).status_code == 200
 
     def test_wrong_old_password_is_rejected(self, client, user):
         client.force_login(user)
         response = client.post(
-            reverse("account:settings_password"),
+            reverse("account:security_password"),
             {
                 "old_password": "nope",
                 "new_password1": "an0ther-Strong-pass",
                 "new_password2": "an0ther-Strong-pass",
             },
         )
-        assert response.status_code == 200
+        assert response.status_code == 400
         user.refresh_from_db()
         assert user.check_password(PASSWORD)
 

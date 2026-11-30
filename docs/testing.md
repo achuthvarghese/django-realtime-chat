@@ -31,6 +31,7 @@ RELAY_TEST_REDIS_URL=redis://localhost:6379/0 pytest
 | --- | --- |
 | `account/tests.py` | Login, signup, logout, `next` redirects, validation, the auth screens, settings sections, saved appearance, username rules and the rename migration, case-insensitive sign-in, account menu |
 | `core/tests.py` | Theme options, palette keys in sync across Python/CSS/JS, base template, error pages, home page, demo data seeding (including the seeded reactions, mentions and "@" counts, and the seeded mutes and notification settings with Maya's tab title sum of 7) |
+| `account/test_recovery.py` | Recovery codes: generating and consuming codes (format, one-time use, normalising, the set replacing the old one), the reset page (success, the generic failure, rate limits, password errors not counting), the Security page (create, regenerate, turn off, wrong password, no-store, the old address), signing out other sessions and sockets (sessions deleted, the current one kept, both socket types close with `4001`), `reset_password`, the admin (password change signs out, read-only list, superuser-only revoke) and `seed_demo` printing codes |
 | `core/test_production.py` | The health check, the version label, client addresses, the sign-in, sign-up and socket write limits, production settings, the deployment checks and the Redis timeout, listed below |
 | `chat/test_mute.py` | Mute and Settings → Notifications, listed below |
 | `chat/test_notifications.py` | Browser notifications, listed below |
@@ -45,7 +46,7 @@ RELAY_TEST_REDIS_URL=redis://localhost:6379/0 pytest
 | `TestClientIp` | `REMOTE_ADDR` by default; `CF-Connecting-IP` only when `RELAY_TRUST_CLOUDFLARE` is on and the peer is in `RELAY_TRUSTED_PROXIES`; a header from any other peer is ignored; the trusted list is configurable; a malformed header falls back; `X-Forwarded-For` is never used |
 | `TestLoginThrottle` | Five failures lock an account for 15 minutes, with the usual message; spelling variants of a name share one counter; 20 failures lock an address; other accounts on the address are unaffected; successful sign-ins don't count; the window expires |
 | `TestAdminLoginThrottle` | The admin sign-in is refused after the limit, even with the right password, and shares the site's failure counters |
-| `TestSignupThrottle` | The eleventh attempt from one address in an hour is refused with `429`; another address is unaffected |
+| `TestSignupThrottle` | The sixth attempt from one address in an hour is refused with `429`; another address is unaffected |
 | `TestSocketWriteThrottle` | A flood gets `429` "Slow down" and then the socket closes with `4429`; other frames aren't throttled |
 | `TestProductionSettings` | Defaults and environment overrides for HSTS, the HTTPS redirect, cookies and the session age; debug has no hardening; SQLite uses WAL; `DATABASE_URL` switches to Postgres and must be a postgres URL; Postgres connections aren't kept open by default (`DJANGO_CONN_MAX_AGE=0`); the Redis socket timeout is above the blocking pop |
 | `TestContentSecurityPolicy` | The header is set outside debug and can be replaced with `DJANGO_CSP`; the middleware adds it; templates have no inline scripts or styles |

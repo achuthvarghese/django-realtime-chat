@@ -14,23 +14,23 @@ IP_LIMIT = 20
 WINDOW = 15 * 60
 
 
-def _keys(request, username):
+def _keys(request, username, scope="login"):
     # Same normalisation as sign-in itself, so "Maya" and "maya " share one
     # counter.
     name = tidy(username or "").lower()
-    keys = [(f"login:user:{name}", ACCOUNT_LIMIT)]
+    keys = [(f"{scope}:user:{name}", ACCOUNT_LIMIT)]
     if request is not None:
-        keys.append((f"login:ip:{client_ip(request)}", IP_LIMIT))
+        keys.append((f"{scope}:ip:{client_ip(request)}", IP_LIMIT))
     return keys
 
 
-def is_blocked(request, username):
+def is_blocked(request, username, scope="login"):
     return any(
         ratelimit.exceeded(key, limit, WINDOW)
-        for key, limit in _keys(request, username)
+        for key, limit in _keys(request, username, scope)
     )
 
 
-def record_failure(request, username):
-    for key, _limit in _keys(request, username):
+def record_failure(request, username, scope="login"):
+    for key, _limit in _keys(request, username, scope):
         ratelimit.record(key, WINDOW)

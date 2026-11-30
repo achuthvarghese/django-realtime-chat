@@ -6,6 +6,7 @@
 | `/account/login/` | `account:login` | Signed out | Sign in. Accepts a same-site `?next=`. After 5 failed sign-ins in 15 minutes for an account, or 20 for an address, further attempts are refused with "Please check your credentials." The name is normalised first (trimmed, lower case) |
 | `/account/signup/` | `account:signup` | Signed out | Create account; signs the new user in. Each POST counts; the 11th attempt from one address in an hour gets HTTP `429` and "Too many attempts. Please try again later." |
 | `/account/logout/` | `account:logout` | Signed in | POST only; returns to sign in |
+| `/account/recover/` | `account:recover` | Signed out (signed in: redirect to `/chat/`) | Reset a forgotten password with a recovery code. See [Recover account](#recover-account). Failed attempts: 5 per username or 20 per address in 15 minutes, then HTTP `429` "Too many attempts. Please try again later." |
 | `/chat/` | `chat:chat` | Signed in | Room list; `?room=<uuid>` opens a room. A room you can't open (not a member, deleted, unknown or a bad id) redirects to `/chat/` with the notice "That chat isn’t available. You may have been removed, or it was deleted." |
 | `/chat/people/?q=` | `chat:people` | Signed in | JSON people search for New chat |
 | `/chat/rooms/<uuid>/messages/` | `chat:history` | Room members | JSON page of older messages: `?before=<message id>&limit=1..100`. `before` must be a message in this room that you can see; otherwise 400 `{"error": "Unknown message"}` |
@@ -21,7 +22,11 @@
 | `/account/settings/appearance/` | `account:appearance` | Signed in | GET shows the section; POST any of `palette`, `mode`, `density` (JSON when `Accept: application/json`) |
 | `/account/settings/notifications/` | `account:notifications` | Signed in | GET shows the section. POST saves the event settings: the no-JS form sends all five (`notify_direct`, `notify_mentions`, `notify_replies`, `notify_reactions`, `notify_show_text`; an unchecked box is off). Scripts send `field=<name>` plus that box's value when ticked, and only that setting is saved. JSON `{"ok": true, "notify_direct": true, …}` (all five) with `Accept: application/json`; an unknown `field` gives 400 `{"ok": false, "error": "Unknown setting"}`. Otherwise a redirect with "Notification settings saved." |
 | `/account/settings/notifications/unmute/` | `account:unmute` | Signed in | POST `rooms` (repeated room ids). Unmutes those of your own muted chats; other ids are ignored, and only the first 500 are looked at. JSON `{"ok": true, "unmuted": ["<uuid>", …]}`; otherwise a redirect with "Unmuted 2 chats." (or "Select the chats to unmute first." when nothing was ticked) |
-| `/account/settings/password/` | `account:settings_password` | Signed in | Change password |
+| `/account/settings/security/` | `account:settings_security` | Signed in | Security section: change password, recovery codes, sign out other devices. Shows new recovery codes once, right after they are created |
+| `/account/settings/security/password/` | `account:security_password` | Signed in | POST `old_password`, `new_password1`, `new_password2`. Changes the password, signs out other devices and redirects to Security. Errors re-render the page with HTTP `400` |
+| `/account/settings/security/codes/` | `account:security_codes` | Signed in | POST `password` (current password) and `action`: `generate` (create or replace the set) or `revoke` (turn off). A wrong password re-renders the page with HTTP `400`. Generating redirects to Security, which shows the codes once |
+| `/account/settings/security/sign-out-others/` | `account:sign_out_others` | Signed in | POST; signs out every other session of your account and keeps this one |
+| `/account/settings/password/` | `account:settings_password` | Signed in | Old address of Security. GET redirects (`301`) to `/account/settings/security/`; POST still changes the password |
 | `/styleguide/` | `core:styleguide` | Debug only | Component gallery |
 | `/healthz` | `core:healthz` | Anyone | JSON `{"status", "version", "db", "redis"}`; `200` when healthy, `503` when the database or Redis is down. No login; see [architecture.md](./architecture.md#health-check) |
 | `/<DJANGO_ADMIN_PATH>` | | Staff | Django admin. The path defaults to `/admin/` and is set with `DJANGO_ADMIN_PATH`. Its sign-in shares the sign-in limits above |
@@ -61,6 +66,9 @@ Form behaviour:
 - Sign-in errors are the same for an unknown user, a wrong password and a
   throttled sign-in.
 
+Sign-in has a **Forgot password?** link under the password field, which opens
+[Recover account](#recover-account).
+
 Create account lays its fields on a spine of four steps: **Account**
 (username, email), **Name**, **Password** (with the password rules as help
 text) and **Theme**. A step's node fills in once its fields are complete and
@@ -70,6 +78,29 @@ sent with the form.
 
 Styles `account/static/account/css/auth.css`, script
 `account/static/account/js/auth.js`.
+
+## Recover account
+
+`/account/recover/` (template `account/templates/account/recover.html`) is for
+someone who forgot their password and has a recovery code. It asks for a
+username, one code and the new password twice. The help text says: "No codes?
+Ask the person who runs this Relay to reset it." See
+[deploy.md](./deploy.md#reset-a-users-password) for the operator's side.
+
+- The password fields are checked first, against the password rules. Their
+  errors show without using up a code and without counting as a failed
+  attempt.
+- Codes are not case or dash sensitive: `K3M9X-7Q2FH`, `k3m9x7q2fh` and
+  `k3m9x-7q2fh` all work.
+- A correct code is used up and can't be used again. The password is set,
+  every other session of the account is signed out, and this browser is
+  signed in. The page goes to Settings → Security with "Password reset. You
+  have 9 recovery codes left."
+- Every other failure (unknown user, wrong, used or missing code) shows the
+  same message: "That username and code don't match." The page never says
+  which part was wrong. The code is not sent back into the form.
+- Failed attempts count per username (5 in 15 minutes) and per address (20 in
+  15 minutes). These counters are separate from the sign-in ones.
 
 ## Chat
 
@@ -405,7 +436,7 @@ own URL, and `/account/settings/` opens Profile.
 | **Profile** | `/account/settings/profile/` | Your initials avatar, name and read-only @username ("usernames can't be changed"); first name, last name and email (required, validated). Saving shows "Profile saved." |
 | **Appearance** | `/account/settings/appearance/` | The full theme picker. Each change applies at once and is saved to your account, so every device you sign in on uses it. "Saved." confirms; if saving fails the choice still applies on this device. Without JavaScript, a Save button posts the form |
 | **Notifications** | `/account/settings/notifications/` | This device's on/off switch, the events that notify you, and your muted chats (see [below](#settings--notifications)) |
-| **Password** | `/account/settings/password/` | Current password plus the new one twice, checked against the password rules. You stay signed in after changing it |
+| **Security** | `/account/settings/security/` | Change password, recovery codes and sign out of other devices (see [below](#settings--security)) |
 
 The bottom of the Settings side menu shows the release, "Relay 1.2.3"
 (`RELAY_VERSION`, or "Relay dev" outside the image). On phones it is hidden.
@@ -451,6 +482,40 @@ button waits until something is ticked, the rows go in place, "Unmuted 2
 chats." shows and focus moves to the next row (or to "No muted chats." when
 the list is empty). Without JavaScript it is a plain form that redirects
 back.
+
+### Settings → Security
+
+Template `account/templates/account/settings/security.html`. The page has
+three cards:
+
+| Card | Contents |
+| --- | --- |
+| **Change password** | Current password, then the new one twice, checked against the password rules. Success shows "Password changed. Other devices were signed out." and signs out every other session. Your browser stays signed in |
+| **Recovery codes** | Create, regenerate or turn off recovery codes (below) |
+| **Sign out other devices** | One button. Signs out every other browser of your account and keeps this one. Shows "Signed out of other devices." |
+
+Recovery codes are opt-in. Each set has 10 one-time codes such as `k3m9x-7q2fh`.
+
+- **Off**: a short explanation and a password field with **Create recovery
+  codes**.
+- **On**: "N of 10 codes left · created <date>". At 2 or fewer codes left, a
+  warning asks you to regenerate. **Regenerate codes** (ghost button) replaces
+  the set, so the old codes stop working. **Turn off recovery codes** (danger
+  button) deletes all codes. Both need your current password.
+- **New codes** show once, right after you create or regenerate them, in a
+  numbered list under "Your new recovery codes". Save them now: they won't be
+  shown again. **Copy**, **Download** (`relay-recovery-codes.txt`, with the
+  username and date) and **Print** need JavaScript; the codes are readable
+  without it. Refreshing the page doesn't show them again.
+
+A wrong current password in the codes form counts as a failed sign-in.
+
+On every other Settings page, a "Set up recovery codes" banner appears while
+the account has no codes. **Dismiss** hides it in this browser only
+(`localStorage` key `relay.recoveryBanner.dismissed`). The Security page
+doesn't show the banner.
+
+The old `/account/settings/password/` address redirects here.
 
 ## Notifications and mute
 
