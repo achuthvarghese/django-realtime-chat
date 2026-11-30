@@ -357,8 +357,9 @@ does not ask for HSTS preload.
 ## Reset a user's password
 
 Users who have recovery codes reset their own password on the sign-in page
-(see [Recover account](./screens.md#recover-account)). For a user without codes,
-an operator resets it from the command line:
+(see [Recover account](./screens.md#recover-account)). An authenticator app
+code doesn't reset a password. For a user without codes, an operator resets it
+from the command line:
 
 ```sh
 docker compose -f docker-compose.prod.yml exec app python manage.py reset_password <username>
@@ -373,6 +374,7 @@ trust. The command doesn't store it anywhere else.
 | --- | --- |
 | `reset_password <username>` | New temporary password; all sessions and open sockets of the user end |
 | `reset_password <username> --revoke-codes` | The same, and the user's recovery codes are deleted. Use it when the codes may have been seen by someone else |
+| `reset_password <username> --remove-2fa` | The same, and the user's authenticator app is removed. Use it when the phone is lost and no recovery code is left. The user then signs in with the temporary password only, so change it at once |
 | Unknown username | `CommandError`: `No user named '<username>'.`, nothing changes |
 
 Admin:
@@ -385,10 +387,18 @@ Admin:
   can't be added or edited there.
 - The action **Revoke codes** deletes all codes of the selected users. Only
   superusers can run it.
+- The action **Remove authenticator app** deletes the authenticator app of the
+  selected users. Only superusers can run it. The **2FA** column of the user
+  list shows who has the app on.
 
 Keep `DJANGO_RECOVERY_CODE_KEY` in `.env` next to `DJANGO_SECRET_KEY`. If the
 secret key changes without it, every recovery code stops working, and users
 need a new set. See [setup.md](./setup.md#environment-variables).
+
+Keep `DJANGO_TOTP_KEY` in `.env` in the same way. Without it, a changed secret
+key makes the stored authenticator app keys unreadable: those users can sign in
+with a recovery code only, until they turn the app off or an operator runs
+`reset_password --remove-2fa`.
 
 ## Troubleshooting
 

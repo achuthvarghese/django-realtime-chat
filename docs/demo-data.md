@@ -41,7 +41,7 @@ volume, and the next `up` seeds a fresh copy.
 | `maya` | Maya Rao | Default (Graphite + Coral, system, compact) | **Start here.** In every group plus two direct chats, with unread messages in Design team (5, two of them "@"), Ops (6, one "@") and her chat with Anika (1). She has **muted Ops** |
 | `arjun` | Arjun Kumar | Slate + Electric, dark | Second window next to Maya: live messages, typing, presence; dark mode. His direct chat with Lee is **muted** |
 | `anika` | Anika Shah | Plum + Rose, light, comfortable | Comfortable density; the edited message is hers |
-| `lee` | Lee Chen | Midnight + Saffron, system | Theme following the operating system; **Show message text** is off in Settings → Notifications |
+| `lee` | Lee Chen | Midnight + Saffron, system | Theme following the operating system; **Show message text** is off in Settings → Notifications; **authenticator app is on**, so sign-in asks for a code (see below) |
 | `sofia` | Sofia Martins | Moss + Tangerine, dark, comfortable | Ops and Book club member; direct chat with Priya |
 | `omar` | Omar Haddad | Paper + Red, light | The light Paper palette |
 | `priya` | Priya Nair | Default | Has cleared older Book club history, so she sees only the recent messages; Book club shows 2 unread and an "@" for the mention she can see |
@@ -59,6 +59,20 @@ The codes are random each time the data is seeded, so copy them then. Seeding
 skips existing data, so a second run prints no codes; `seed_demo --reset` makes
 a new set. In Docker (`Dockerfile.dev`), the codes appear in the container log
 at start-up.
+
+`seed_demo` also turns on the [authenticator app](./screens.md#settings--security)
+for `lee`. It prints the key and an `otpauth://` URI once, after the recovery
+codes:
+
+```
+Authenticator key for lee: …
+Authenticator URI for lee: otpauth://totp/Relay:lee?secret=…&issuer=Relay
+```
+
+Add the key (or the URI) to an authenticator app. Sign-in as `lee` then asks
+for a 6-digit code after the password. The key is random each time the data is
+seeded, and a second run prints nothing, as for the recovery codes. `maya` has
+no authenticator app, so her sign-in is unchanged.
 
 All demo usernames follow the [username rules](./screens.md#username-rules); sign-in ignores letter case, so `Maya` works too.
 Emails are `<username>@example.com`. There is no admin account; create one

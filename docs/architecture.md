@@ -37,7 +37,7 @@ flowchart LR
 | App | Responsibility | Key files |
 | --- | --- | --- |
 | `core` | Design system, base template, theme options, home page, error pages, style guide, the shared rate limit, the health check, deployment checks | `theme.py`, `context_processors.py`, `ratelimit.py`, `clientip.py`, `checks.py`, `views.py` (`healthz`), `static/core/`, `templates/core/` |
-| `account` | Sign in, create account, sign out, settings, saved appearance, recovery codes, revoking sessions | `forms.py`, `views.py`, `models.py` (`Preference`, `RecoveryCode`), `recovery.py`, `sessions.py`, `signals.py`, `throttle.py`, `management/commands/reset_password.py` |
+| `account` | Sign in (with the optional authenticator-app second step), create account, sign out, settings, saved appearance, recovery codes, revoking sessions | `forms.py`, `views.py`, `models.py` (`Preference`, `RecoveryCode`, `TOTPDevice`), `recovery.py`, `totp.py`, `sessions.py`, `signals.py`, `throttle.py`, `admin.py`, `management/commands/reset_password.py` |
 | `chat` | Rooms, messages, chat screen, starting chats, history, presence, unread | `models.py`, `views.py`, `services.py`, `presenters.py`, `presence.py`, `channels/consumers.py` |
 | `realtime_chat` | Settings, URL and WebSocket routing, ASGI/WSGI entry points | `settings.py`, `urls.py`, `asgi.py` |
 
@@ -273,11 +273,13 @@ ones never count against the user.
 
 | Limit | Key | Code |
 | --- | --- | --- |
-| Failed sign-ins, 5 per 15 minutes per account | `login:user:<normalised username>` | `account/throttle.py` (used by `UserLoginForm` and the admin login, `account/admin.py`) |
+| Failed sign-ins, 5 per 15 minutes per account | `login:user:<normalised username>` | `account/throttle.py` (used by `UserLoginForm`; the admin sign-in redirects to the site sign-in) |
 | Failed sign-ins, 20 per 15 minutes per client address | `login:ip:<client address>` | `account/throttle.py` |
 | Sign-up attempts, 5 per hour | `signup:<client address>` (every POST counts) | `account/views.py: user_signup` |
 | Failed recovery-code resets, 5 per 15 minutes per username | `recover:user:<normalised username>` | `account/views.py: recover` (`account/throttle.py`, scope `recover`) |
 | Failed recovery-code resets, 20 per 15 minutes per client address | `recover:ip:<client address>` | `account/views.py: recover` |
+| Failed second-step codes, and failed codes when turning the authenticator app on or off, 5 per 15 minutes per username | `2fa:user:<username>` | `account/views.py: login_verify, totp_confirm, totp_disable` (`account/throttle.py`, scope `2fa`) |
+| The same, 20 per 15 minutes per client address | `2fa:ip:<client address>` | the same views |
 | Write frames, 20 per 10 seconds | `ws:write:<user id>` (all of the user's sockets) | `chat/channels/consumers.py: allow_write` |
 
 A refused write frame gets a `429` error frame. A socket that sends 20 refused
@@ -294,7 +296,7 @@ counts as one failure.
 
 Sign-in counts failures only. The username is normalised first (trimmed, lower
 case, runs of spaces or underscores merged into one underscore), so spelling
-variants share one counter. The admin sign-in form uses the same counters.
+variants share one counter. The admin sign-in goes through the site sign-in, so it uses the same counters.
 
 The client address comes from `core/clientip.py: client_ip`. Behind the
 Cloudflare Tunnel the peer address is the tunnel, so the visitor's address is
@@ -329,6 +331,48 @@ the socket timeout above the blocking pop when you change either.
   setting the key invalidates every code. See [setup.md](./setup.md#environment-variables).
 - Codes are compared after lowercasing and removing spaces and dashes.
 
+## Authenticator app
+
+The optional second step of sign-in is a TOTP app (RFC 6238: 6 digits, 30-second
+steps, SHA-1). `account/totp.py` holds the logic; the data is described in
+[data-model.md](./data-model.md#accounttotpdevice). Users turn it on in
+[Settings → Security](./screens.md#settings--security).
+
+- **Password first.** When the password is right and 2FA is on, the view does
+  not sign the user in. It stores `request.session["2fa_pending"]` (user id,
+  the password hash, the time and the safe `next` URL) after `cycle_key()`,
+  then redirects to `/account/login/verify/`.
+- **Only step two signs in.** Until the code is checked, the session is
+  anonymous, so no page or socket ever sees a half-signed-in user.
+- **Pending state ends** when it is used, cancelled, after 5 minutes, or when
+  the password changes. The stored password hash no longer matches after a
+  change or reset, so the pending state is dropped.
+- **What step two accepts.** A six-digit code is checked as an authenticator
+  code. Anything else is checked as a recovery code, which is used up. A
+  recovery code is never six digits, so the two can't be confused.
+- **Recover is recovery-only.** `/account/recover/` accepts recovery codes only.
+  An authenticator code there would be a single factor for a password reset.
+  An operator removes a lost device with `reset_password --remove-2fa`.
+- **Replay.** A code's time step is claimed once (`last_used_step`, one
+  conditional update). Codes from the previous and next step are accepted, so
+  clock drift is tolerated.
+- **Keys.** The base32 key is encrypted with Fernet. The keys come from
+  `DJANGO_TOTP_KEY` (comma-separated, the first encrypts) or, when unset, are
+  derived from `SECRET_KEY`. Undecryptable keys are logged and treated as no
+  device: sign-in then takes recovery codes only. See
+  [setup.md](./setup.md#environment-variables).
+- **Setup.** Setup starts with the current password. The QR code is built on
+  the server as inline SVG (no request to another site), and the page that
+  shows it is sent with `Cache-Control: no-store`. Turning it on needs a code
+  from the app. If the user has no recovery codes, a set is made then.
+  Turning it on or off signs out the other devices.
+- **Limits.** Second-step codes, and codes checked when turning the app on or
+  off, share the `2fa` counters (see [Rate limits](#rate-limits)).
+- **Admin.** The admin sign-in goes through the same two steps
+  (`account/admin.py: admin_login` redirects to the site sign-in). Superusers can
+  remove a user's app with the "Remove authenticator app" action, and the user
+  list has a "2FA" column.
+
 ## Signing out other sessions
 
 `account/sessions.py: revoke_sessions(user, keep_session_key=None)` does two
@@ -341,7 +385,7 @@ Failures are logged, not raised, because the password is already saved.
   unexpired session and decodes it. That is fine at self-hosted scale;
   revisit it if a deployment has very many live sessions.
 - Views that keep the current browser signed in (Change password, "Sign out
-  other devices", the recovery reset) pass the current session key as
+  other devices", the recovery reset, turning the authenticator app on or off) pass the current session key as
   `keep_session_key`. Before that, they rotate the key
   (`update_session_auth_hash` or `request.session.cycle_key()`), so a copy of
   the old cookie stops working.
@@ -408,6 +452,7 @@ visitor then shares one address for the address-based limits. The admin lives at
 | Signed-in only | `login_required` on views; consumers close with `4401` for anonymous users |
 | Sessions after a password change | Every other session is deleted and the user's sockets close with `4001`; see [Signing out other sessions](#signing-out-other-sessions) |
 | Recovery codes | Only a keyed hash is stored (HMAC-SHA256), codes are one-time and a reset signs out every other session. See [Recovery codes](#recovery-codes) |
+| Authenticator app | The key is stored encrypted (Fernet). A code works once per step, and the second step doesn't sign in until the code is checked. Recover accepts recovery codes only. See [Authenticator app](#authenticator-app) |
 | Brute force and flooding | Sign-in (5 per account, 20 per address), sign-up (5 per hour per address) and socket writes (20 per 10 seconds per user) are rate limited; see [Rate limits](#rate-limits). Refusals use the same messages as ordinary errors |
 | Client address | `REMOTE_ADDR`, or `CF-Connecting-IP` only when `RELAY_TRUST_CLOUDFLARE` is on and the peer is in `RELAY_TRUSTED_PROXIES`. `X-Forwarded-For` is never trusted |
 | Browser scripts and styles | A Content-Security-Policy header limits scripts, styles, fonts and connections to the site (plus Google Fonts and WebSockets) |

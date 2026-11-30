@@ -3,6 +3,44 @@
 Changes are grouped by rework phase. Each phase lands as its own pull request
 into `master`.
 
+## Phase 12b: authenticator app
+
+Adds an optional second sign-in step with a 6-digit code from an authenticator
+app. It is off for everyone, admins included, until the user turns it on in
+Settings → Security. Start with
+[Two-step sign-in](./docs/screens.md#two-step-sign-in).
+
+### Added
+- Authenticator app (TOTP), opt-in, in Settings → Security. Setup shows a QR
+  code and the key; the first code from the app turns it on. Turning it on or
+  off needs the current password. Recovery codes still work as the second step.
+- Two-step sign-in at `/account/login/verify/`: a correct password alone doesn't
+  sign in when the app is on. The pending step ends after 5 minutes.
+- `TOTPDevice` model (`account/0005_totpdevice`). Keys are encrypted with Fernet;
+  set them with `DJANGO_TOTP_KEY` (rotation with several keys) and the issuer
+  name with `RELAY_TOTP_ISSUER`.
+- `manage.py reset_password <username> --remove-2fa`, the admin action "Remove
+  authenticator app" (superusers only) and a "2FA" column in the user list.
+- Demo data: `lee` has the app on. `seed_demo` prints the key and URI once.
+- Dependencies: `pyotp`, `segno` and `cryptography`.
+
+### Changed
+- Admin sign-in goes through the site sign-in, so it has the same two steps.
+- The recover page accepts recovery codes only. An authenticator code is refused.
+- A socket from a signed-out session is accepted and then closed with `4401`
+  (before, it was refused before accepting, which the browser saw as a bare
+  `1006`). The inbox page goes to sign-in on `4401`.
+- Settings → Security has a fourth card, "Authenticator app".
+
+### Fixed
+- After a `4001` close, room and inbox sockets retry after 300 ms, and once more
+  after 600 ms only when that retry is refused (`1006`). Before, the inbox made
+  an extra reconnect round.
+
+### Removed
+- The admin's own sign-in form (`ThrottledAdminLoginForm`). The admin sign-in
+  page is the site's sign-in page.
+
 ## v1.1.0 (2026-11-30)
 
 Adds account recovery with recovery codes and fixes the release pipeline. The
