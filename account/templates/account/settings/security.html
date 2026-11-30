@@ -1,0 +1,33 @@
+{% extends "account/settings/base.html" %}
+{% block heading %}Security{% endblock %}
+{% block section %}
+{# Placeholder: frontend-dev replaces this template. #}
+<section class="card settings__section" id="security-password">
+    <form method="post" action="{% url 'account:security_password' %}" class="settings__form" novalidate>
+        {% csrf_token %}
+        {% include "account/partials/field.html" with field=password_form.old_password %}
+        {% include "account/partials/field.html" with field=password_form.new_password1 %}
+        {% include "account/partials/field.html" with field=password_form.new_password2 %}
+        <button class="btn btn--primary" type="submit">Change password</button>
+    </form>
+</section>
+<section class="card settings__section" id="security-codes">
+    {% if new_codes %}
+    <ol class="recovery-codes" data-recovery-codes>{% for code in new_codes %}<li><code>{{ code }}</code></li>{% endfor %}</ol>
+    {% endif %}
+    <p>{% if recovery.enabled %}{{ recovery.remaining }} of 10 codes left{% else %}Recovery codes are off{% endif %}</p>
+    <form method="post" action="{% url 'account:security_codes' %}" novalidate>
+        {% csrf_token %}
+        {% include "account/partials/field.html" with field=codes_form.password %}
+        {% for error in codes_form.action.errors %}<p class="notice notice--error">{{ error }}</p>{% endfor %}
+        <button class="btn" type="submit" name="action" value="generate">{% if recovery.enabled %}Regenerate{% else %}Create recovery codes{% endif %}</button>
+        {% if recovery.enabled %}<button class="btn" type="submit" name="action" value="revoke">Turn off</button>{% endif %}
+    </form>
+</section>
+<section class="card settings__section" id="security-devices">
+    <form method="post" action="{% url 'account:sign_out_others' %}">
+        {% csrf_token %}
+        <button class="btn" type="submit">Sign out other devices</button>
+    </form>
+</section>
+{% endblock %}

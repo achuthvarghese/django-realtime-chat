@@ -83,9 +83,7 @@ def join_user_group(consumer):
 def leave_user_group(consumer):
     name = getattr(consumer, "user_group_name", None)
     if name:
-        async_to_sync(consumer.channel_layer.group_discard)(
-            name, consumer.channel_name
-        )
+        async_to_sync(consumer.channel_layer.group_discard)(name, consumer.channel_name)
 
 
 def close_if_revoked(consumer, event):

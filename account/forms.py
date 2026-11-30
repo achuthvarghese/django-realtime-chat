@@ -214,6 +214,103 @@ class StyledPasswordChangeForm(PasswordChangeForm):
                 self.fields[name].widget.attrs["aria-describedby"] = f"{name}-error"
 
 
+class RecoverForm(BaseForm):
+    """Reset a forgotten password with a recovery code. This only checks the
+    fields; the view checks the rate limit and the code (account/recovery.py)."""
+
+    username = forms.CharField(
+        label="Username",
+        max_length=USERNAME_MAX * 2,
+        widget=text_input("username", autocapitalize="none", autofocus=True),
+    )
+    code = forms.CharField(
+        label="Recovery code",
+        max_length=64,
+        widget=text_input(
+            "off", autocapitalize="none", spellcheck="false", placeholder="xxxxx-xxxxx"
+        ),
+    )
+    new_password1 = forms.CharField(
+        label="New password",
+        max_length=128,
+        strip=False,
+        widget=password_input("new-password"),
+    )
+    new_password2 = forms.CharField(
+        label="Confirm new password",
+        max_length=128,
+        strip=False,
+        widget=password_input("new-password"),
+    )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["new_password1"].help_text = " ".join(
+            password_validators_help_texts()
+        )
+
+    def clean_username(self):
+        return tidy(self.cleaned_data.get("username"))
+
+    def clean_new_password1(self):
+        password = self.cleaned_data.get("new_password1")
+        # No lookup of the real user here (that would leak whether the name
+        # exists); the similarity check runs against the typed name only.
+        validate_password(
+            password, user=User(username=self.cleaned_data.get("username") or "")
+        )
+        return password
+
+    def clean_new_password2(self):
+        password1 = self.cleaned_data.get("new_password1")
+        password2 = self.cleaned_data.get("new_password2")
+        if not self.errors.get("new_password1") and password1 != password2:
+            raise forms.ValidationError("Passwords do not match.", code="mismatch")
+        return password2
+
+
+class RecoveryCodesForm(BaseForm):
+    """Turn recovery codes on (or replace them) or off. Both need the
+    current password."""
+
+    ACTIONS = ("generate", "revoke")
+
+    password = forms.CharField(
+        label="Current password",
+        max_length=128,
+        strip=False,
+        widget=password_input("current-password"),
+    )
+    action = forms.ChoiceField(
+        choices=[(a, a) for a in ACTIONS],
+        widget=forms.HiddenInput,
+        error_messages={"invalid_choice": "Choose what to do with your codes."},
+    )
+
+    def __init__(self, *args, user=None, request=None, **kwargs):
+        self.user = user
+        self.request = request
+        super().__init__(*args, **kwargs)
+
+    def clean(self):
+        cleaned = super().clean()
+        password = cleaned.get("password")
+        if password and self.user is not None:
+            # Guessing the password here would otherwise bypass the sign-in
+            # limit, so failures share its counters.
+            if throttle.is_blocked(self.request, self.user.username):
+                self.add_error(
+                    "password",
+                    forms.ValidationError("Too many attempts. Please try again later."),
+                )
+            elif not self.user.check_password(password):
+                throttle.record_failure(self.request, self.user.username)
+                self.add_error(
+                    "password", forms.ValidationError("That password isn't correct.")
+                )
+        return cleaned
+
+
 class AppearanceForm(forms.Form):
     """Any subset of palette, mode and density."""
 

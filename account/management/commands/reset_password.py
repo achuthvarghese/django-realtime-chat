@@ -1,0 +1,45 @@
+"""Reset a user's password from the command line.
+
+    python manage.py reset_password <username>
+    python manage.py reset_password <username> --revoke-codes
+
+Sets a random temporary password and prints it once to stdout. The user is
+signed out everywhere and should change it after signing in. With
+--revoke-codes their recovery codes are deleted too (use it when the codes
+may have been seen by someone else).
+"""
+
+import secrets
+
+from django.contrib.auth import get_user_model
+from django.core.management.base import BaseCommand, CommandError
+
+from account import recovery, sessions
+from account.usernames import tidy
+
+User = get_user_model()
+
+
+class Command(BaseCommand):
+    help = "Set a random temporary password for a user and sign them out everywhere."
+
+    def add_arguments(self, parser):
+        parser.add_argument("username")
+        parser.add_argument(
+            "--revoke-codes",
+            action="store_true",
+            help="Also delete the user's recovery codes.",
+        )
+
+    def handle(self, *args, username, revoke_codes=False, **options):
+        user = User.objects.filter(username__iexact=tidy(username)).first()
+        if user is None:
+            raise CommandError(f"No user named {username!r}.")
+        password = secrets.token_urlsafe(12)
+        user.set_password(password)
+        user.save(update_fields=["password"])
+        if revoke_codes:
+            recovery.revoke(user)
+        sessions.revoke_sessions(user)
+        self.stderr.write(f"Password reset for {user.username}. Temporary password:")
+        self.stdout.write(password)

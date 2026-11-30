@@ -25,9 +25,12 @@ logger = logging.getLogger(__name__)
 __all__ = ["revoke_sessions", "user_group"]
 
 
-def revoke_sessions(user, keep_session_key=None):
+def revoke_sessions(user, keep_session_key=None, keep_socket_key=None):
     """Delete the user's sessions except `keep_session_key`, and tell their
-    sockets to close. Returns how many sessions were deleted."""
+    sockets to close, except those of `keep_socket_key` (default: the same
+    key). The two differ after a password change, which gives the current
+    session a new key while its sockets still carry the old one. Returns how
+    many sessions were deleted."""
     stale = [
         session.pk
         for session in Session.objects.filter(expire_date__gt=timezone.now()).iterator()
@@ -40,7 +43,10 @@ def revoke_sessions(user, keep_session_key=None):
         if layer is not None:
             async_to_sync(layer.group_send)(
                 user_group(user.pk),
-                {"type": "session.revoked", "keep": keep_session_key or ""},
+                {
+                    "type": "session.revoked",
+                    "keep": keep_socket_key or keep_session_key or "",
+                },
             )
     except Exception:
         logger.exception(
