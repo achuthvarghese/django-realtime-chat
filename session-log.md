@@ -52,6 +52,7 @@
 | #27 | dev-notifications-mute | Phase 10d: notifications and mute |
 | #28 | dev-production-release | Phase 11a: production release |
 | #29 | dev-release-v1 | CHANGELOG: v1.0.0 release notes |
+| #30 | dev-recovery-codes | Phase 12a: recovery codes |
 
 ## Key decisions
 
@@ -109,18 +110,33 @@
   reader must filter visible_for — P10d notifications must too. Details in
   `phases/mentions/`.
 
+- **Phase 12a (recovery codes):** v1.0.0 tagged and released first. No
+  email. Opt-in 10 one-time codes (`xxxxx-xxxxx`, HMAC-SHA256 keyed from
+  SECRET_KEY or `DJANGO_RECOVERY_CODE_KEY`), `RecoveryCode` + 0004;
+  `/account/recover/` (generic error, 5/user + 20/IP per 15 min);
+  Settings "Password" → "Security" (codes need current password, shown once
+  via session PRG ≤5 min, sign out other devices); every socket of the user
+  closes with **4001 SESSION_CHANGED** after a password change/revoke and
+  reconnects (old cookie → 4401); `account/signals.py` revokes on password
+  hash change or deactivation (not on `update_fields=["password"]`);
+  `manage.py reset_password`; superuser-only admin "Revoke codes"; sign-up
+  limit now **5/h** (user chose recommended). Builders ran as sub agents
+  (no create_session available). Details in `phases/recovery-codes/`.
+
 ## Roadmap
 
 Decided after P10d (29 Nov 2026):
-1. **P11a production release** — MERGED (#28). v1.0.0 notes on master (#29). Next for the user: tag `v1.0.0`, deploy with docs/deploy.md.
+1. **P11a production release** — MERGED (#28). v1.0.0 notes (#29), tag `v1.0.0` and GitHub Release done (29 Nov). Next for the user: deploy with docs/deploy.md.
    Deferred: hash-locked requirements, self-hosted fonts (drop Google from
    CSP), image digests. Was:
    release tags `vX.Y.Z` on master → GitHub Release → CI-built Docker image
    (recommended over a production branch); hardening (rate limits on login,
    sign-up and messages; Redis timeout bug; SQLite backups; static files;
    logging; health check with version; browser tests in CI); then deploy.
-2. **Password reset**: email reset skipped by the user; later phase with
-   recovery codes and/or an authenticator app.
+2. **Password reset**: P12a recovery codes MERGED (#30). Next: **P12b
+   authenticator app** (optional TOTP 2FA at sign-in incl. admin, pyotp +
+   segno inline-SVG QR, TOTP code also accepted on /account/recover/;
+   needs database-designer; builders backend, frontend, devops).
 3. P10e command palette (⌘K, search, `/clear` `/invite` `/leave` `/me`).
 4. P11 polish: shortcuts help, group colours (8 presets), and the "worth
    doing" backlog (badge/preview contrast in Slate/Paper, clearing counts
@@ -137,6 +153,9 @@ Decided after P10d (29 Nov 2026):
   50 people, notify_inboxes one send per member, closing notifications for
   deletes in rooms not open in that tab, plain preview contrast in Paper
   light (4.15:1).
+- Deferred from 12a: extra inbox reconnect round (1006) on 4001,
+  revoke_sessions scans all unexpired sessions, recover throttle race
+  (harmless), ResourceWarning unclosed sqlite in threaded tests.
 - Older deferred polish (9c–10c): day dividers at midnight, room-check
   timing edge cases, "Added to X" live region, `?around=<id>` history,
   reaction delta frames, edit-box autocomplete, near-bottom snap on
