@@ -256,7 +256,7 @@ The sheet lists only shortcuts the app has:
 | Writing | Esc | Cancel a reply |
 | Messages | ↑ and ↓ | Move to the previous or next message |
 | Messages | Home and End | Go to the first or last loaded message |
-| Messages | ← and → | Move between actions or reactions |
+| Messages | ← and → | Move between reactions in the picker |
 | Messages | Enter and Esc | Save or cancel an edit |
 
 ### Open room
@@ -513,7 +513,7 @@ edit and leaves the panel open.
 | --- | --- | --- |
 | Name, member count, "Created by" | Everyone | Direct chats show the other person's @username instead |
 | Rename group | Admins | Inline form; the new name reaches everyone's header and sidebar live |
-| Colour | Admins | Radio buttons: Default (the palette accent) and eight colours, each shown on a sample avatar. Picking one saves it at once; with arrow keys, it saves once the arrows stop for 350 ms. The avatar colour changes for everyone live. Without JavaScript a **Save colour** button appears |
+| Colour | Admins | Radio buttons: Default (the palette accent, with a dashed ring) and eight colours, each shown on a sample avatar; the label names the chosen one ("Colour · Violet"). Picking one saves it at once; with arrow keys, it saves once the arrows stop for 350 ms. The avatar colour changes for everyone live. Without JavaScript a **Save colour** button appears |
 | Members | Everyone | You first, then admins, then others; Admin badge and online dot |
 | + Add people | Any member | Search by name or username, pick people as chips, **Add to group** |
 | Member menu (⋯) | Admins | **Make admin** / **Remove admin**, **Remove from group** (asks first) |
