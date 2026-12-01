@@ -11,6 +11,7 @@
 | [Design system](./design-system.md) | Signal tokens, palettes, modes, density, components |
 | [Demo data](./demo-data.md) | Sample users, chats and sign-in details loaded in debug mode |
 | [Testing](./testing.md) | Running the suite, what each test file covers, CI |
+| [Branches and releases](./branching.md) | Role, feature, `dev` and `master` branches; pull requests, releases, tags and hotfixes |
 | [Claude Code agents](./agents.md) | Reviewer and builder agents in `.claude/agents/` and the team workflow |
 
 Also see [CONTRIBUTING.md](../CONTRIBUTING.md) and the

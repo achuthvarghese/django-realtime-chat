@@ -1,7 +1,8 @@
 # Changelog
 
 Changes are grouped by rework phase. Each phase lands as its own pull request
-into `master`.
+into `dev`, and a release takes `dev` into `master` (see
+[docs/branching.md](./docs/branching.md)).
 
 ## Phase 12b: authenticator app
 

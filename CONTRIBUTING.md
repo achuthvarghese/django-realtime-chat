@@ -14,15 +14,20 @@ pytest
 
 ## Branches and pull requests
 
+The full flow, with a diagram, is in [docs/branching.md](./docs/branching.md).
+
 - `master` is the released branch and is protected: it needs the
-  `check_format_and_imports` check (and the test jobs) to pass.
+  `check_format_and_imports` check (and the test jobs) to pass. Only release
+  pull requests from `dev` (and hotfixes) go into it, and each release is a
+  `vX.Y.Z` tag on it.
 - `dev` collects finished work. Start each piece of work from `dev` on its
   own branch with a **descriptive name**: `dev-<what-it-does>`, for example
   `dev-start-chats`, `dev-touch-actions`, `dev-docs-overhaul`.
-- **One pull request per feature or fix**, opened against `master`. If a branch
+- **One pull request per feature or fix**, opened against `dev`. If a branch
   depends on another open branch, say so at the top of the description
   ("Stacked on #12") and merge them in order.
-- After a pull request merges, bring `master` back into `dev`.
+- If `dev` moves on while your pull request is open, merge `dev` into your
+  branch.
 
 ## Commits
 

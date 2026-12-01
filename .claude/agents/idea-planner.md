@@ -31,7 +31,8 @@ Channels real-time chat app.
   New features usually need sample data too.
 - Project conventions: every phase is planned in steps and confirmed before
   development; one branch off `dev` per case with a descriptive name
-  (`dev-<feature>`), one pull request per case into `master`; docs and the
+  (`dev-<feature>`), one pull request per case into `dev` (releases take
+  `dev` into `master` and tag it, see `docs/branching.md`); docs and the
   CHANGELOG are updated in the same PR; CI runs black, isort, migrations
   check and pytest.
 - Naming: phases are referred to as `P<number><letter>` in conversation
