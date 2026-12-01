@@ -7,8 +7,11 @@
 - Code review, test, debug, repeat.
 - Report only the main actions and results unless asked for more.
 - No co-author lines in commits or PR descriptions.
-- One descriptive branch off `dev` and one PR into `master` per case;
-  fast-forward `dev` after each merge. Update all docs, create new ones.
+- One descriptive branch off `dev` and one PR into `dev` per case (from
+  PR #34, 2026-12-01). Releases: `Release vX.Y.Z` PR from `dev` into
+  `master`, tag on `master`, then bring `dev` level. Hotfixes are the only
+  other PRs into `master`. See `docs/branching.md`. Update all docs, create
+  new ones.
 - Git identity: the repository owner, the same author as the project's
   existing commits (read it from `git log`; resets on session restart,
   check before committing). No email address in any file.
@@ -55,8 +58,16 @@
 | #30 | dev-recovery-codes | Phase 12a: recovery codes |
 | #31 | dev-test-hang-fix | Close leftover test sockets, test/job timeouts, release updates existing GitHub Release; v1.1.0 notes |
 | #32 | dev-authenticator-2fa | Phase 12b: authenticator app (optional TOTP 2FA) |
+| #34 | claude/project-thread-qijl22 | Branching: work goes into `dev` by PR; releases take `dev` into `master` and tag it (first PR into `dev`) |
 
 ## Key decisions
+
+- **Branching (2026-12-01, PR #34):** history analysis (PRs #1–#32, merge
+  commits, push feed) showed features went straight into `master` and `dev`
+  was only a mirror. The user switched to role → `dev-<feature>` → `dev` by
+  PR; release PR `dev` → `master` + tag. Open: make `dev` the GitHub default
+  branch so new sessions read the new `CLAUDE.md` before the next release.
+  Diagrams: `phases/branching-strategy/`.
 
 - **Design:** Signal design system; palettes as a theme setting; compact
   threads; responsive (desktop, tablet rail, phone). Theme only in Settings

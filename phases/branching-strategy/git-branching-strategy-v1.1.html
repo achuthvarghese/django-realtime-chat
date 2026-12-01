@@ -1,0 +1,277 @@
+<title>Git branching strategy v1.1</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+/* Layout: one column; the branch map leads, then the flow table, then eras and notes. */
+:root{
+  --bg:#f6f7f9; --panel:#ffffff; --fg:#17202e; --muted:#5b6678; --line:#d9dee7;
+  --most:#2152c9; --common:#b86e0c; --least:#9a5368; --faint:#8b94a3;
+  --most-soft:#e3eafb; --common-soft:#f8ecd9; --least-soft:#f3e4e9;
+  --display:"Space Grotesk",system-ui,sans-serif; --body:"IBM Plex Sans",system-ui,sans-serif; --mono:"IBM Plex Mono",ui-monospace,monospace;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
+  --bg:#10141b; --panel:#171d27; --fg:#e6eaf1; --muted:#9aa4b5; --line:#2a3342;
+  --most:#7aa2ff; --common:#f0a948; --least:#d88aa1; --faint:#6d7787;
+  --most-soft:#1c2a4a; --common-soft:#3a2a14; --least-soft:#3a2129; color-scheme:dark}}
+:root[data-theme="dark"]{
+  --bg:#10141b; --panel:#171d27; --fg:#e6eaf1; --muted:#9aa4b5; --line:#2a3342;
+  --most:#7aa2ff; --common:#f0a948; --least:#d88aa1; --faint:#6d7787;
+  --most-soft:#1c2a4a; --common-soft:#3a2a14; --least-soft:#3a2129; color-scheme:dark}
+body{background:var(--bg);color:var(--fg);font-family:var(--body);font-size:15px;line-height:1.55}
+.wrap{max-width:1000px;margin:0 auto;padding-block:32px 56px;padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));display:grid;gap:36px}
+h1,h2{font-family:var(--display);font-weight:600;text-wrap:balance;margin:0}
+h1{font-size:2rem;letter-spacing:-.01em}
+h2{font-size:1.25rem}
+.lede{color:var(--muted);max-width:68ch;margin:.4rem 0 0}
+.meta{font-family:var(--mono);font-size:.78rem;color:var(--muted);margin-top:.6rem}
+code,.mono{font-family:var(--mono);font-size:.86em}
+.legend{display:flex;flex-wrap:wrap;gap:10px 22px;font-size:.85rem;color:var(--muted);margin-top:12px}
+.legend span{display:inline-flex;align-items:center;gap:8px}
+.sw{width:30px;height:0;border-top-style:solid;display:inline-block}
+.sw.most{border-top-width:6px;border-color:var(--most)}
+.sw.common{border-top-width:3.5px;border-color:var(--common)}
+.sw.least{border-top-width:2px;border-color:var(--least);border-top-style:dashed}
+.sw.retired{border-top-width:3.5px;border-color:var(--common);border-top-style:dashed}
+.map{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow-x:auto;padding:8px}
+.map svg{display:block;width:100%;min-width:720px;height:auto}
+svg text{font-family:var(--body);fill:var(--fg)}
+svg .halo{paint-order:stroke;stroke:var(--panel);stroke-width:5px;stroke-linejoin:round}
+svg .node rect{fill:var(--panel);stroke:var(--fg);stroke-width:1.5}
+svg .node.ghost rect{stroke:var(--faint);stroke-dasharray:5 4}
+svg .nname{font-family:var(--mono);font-weight:500;font-size:15px}
+svg .nsub{font-size:11.5px;fill:var(--muted)}
+svg .e{fill:none}
+svg .most{stroke:var(--most);stroke-width:6}
+svg .common{stroke:var(--common);stroke-width:3.5}
+svg .retired{stroke:var(--common);stroke-width:3.5;stroke-dasharray:9 6}
+svg .least{stroke:var(--least);stroke-width:2;stroke-dasharray:6 5}
+svg .hist{stroke:var(--faint);stroke-width:1.5;stroke-dasharray:2 5}
+svg .mk-most{fill:var(--most)} svg .mk-common{fill:var(--common)} svg .mk-least{fill:var(--least)} svg .mk-hist{fill:var(--faint)}
+svg .lab{font-size:12.5px;font-weight:600}
+svg .lab.most{fill:var(--most);stroke:none} svg .lab.common{fill:var(--common);stroke:none} svg .lab.least{fill:var(--least);stroke:none}
+.target svg .e{stroke:var(--most);stroke-width:4}
+.target svg .e.alt{stroke:var(--common);stroke-width:2.5;stroke-dasharray:7 5}
+.target svg .tagn rect{fill:var(--most-soft);stroke:var(--most);stroke-width:1.5}
+.steps{margin:12px 0 0;padding-left:1.2rem;display:grid;gap:6px;max-width:75ch}
+.changes td:first-child{white-space:nowrap}
+svg .labsub{font-size:11px;fill:var(--muted)}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+table{border-collapse:collapse;width:100%;min-width:640px;font-size:.9rem}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:.72rem;text-transform:uppercase;letter-spacing:.07em;color:var(--muted);font-weight:600}
+tr:last-child td{border-bottom:0}
+td.n{font-family:var(--mono);font-variant-numeric:tabular-nums;text-align:right;white-space:nowrap}
+.tier{font-size:.72rem;font-weight:600;letter-spacing:.04em;padding:2px 8px;border-radius:99px;white-space:nowrap}
+.tier.most{background:var(--most-soft);color:var(--most)}
+.tier.common{background:var(--common-soft);color:var(--common)}
+.tier.least{background:var(--least-soft);color:var(--least)}
+.eras{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
+.era{border-top:3px solid var(--line);padding-top:10px;min-width:0}
+.era h3{font-family:var(--display);font-size:1rem;margin:0 0 2px}
+.era .when{font-family:var(--mono);font-size:.75rem;color:var(--muted)}
+.era p{margin:.5rem 0 0;font-size:.9rem}
+.era.now{border-color:var(--most)}
+ul.notes{margin:0;padding-left:1.1rem;display:grid;gap:8px;max-width:75ch}
+.src{font-size:.82rem;color:var(--muted);max-width:75ch}
+@media (max-width:720px){.eras{grid-template-columns:1fr}h1{font-size:1.6rem}}
+</style>
+
+<div class="wrap">
+<header>
+  <h1>Git branching strategy v1.1</h1>
+  <p class="lede">How branches in <code>django-realtime-chat</code> have actually been merged, from the first commit in 2021 to PR #32 on 1 Dec 2026. Line weight shows how often each flow happened. From December 2026 the project moves to the target flow below (PR #34).</p>
+  <div class="meta">32 merged PRs · 73 merge commits on master · 261 GitHub push events · 1 open PR (#33)</div>
+  <div class="legend">
+    <span><i class="sw most"></i>Most followed</span>
+    <span><i class="sw common"></i>Common</span>
+    <span><i class="sw retired"></i>Common, retired after 26 Nov</span>
+    <span><i class="sw least"></i>Least followed</span>
+  </div>
+</header>
+
+<h2 style="margin-bottom:-24px">History so far</h2>
+<section class="map" aria-label="Branch flow diagram">
+<svg viewBox="0 0 900 640" role="img" aria-labelledby="mapt">
+  <title id="mapt">Branch flows: role branches into phase branches, phase branches into master by pull request, then dev fast-forwarded to master</title>
+  <defs>
+    <marker id="a-most" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-most" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="a-common" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="11" markerHeight="11" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-common" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="a-least" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-least" d="M0,0 L10,5 L0,10 z"/></marker>
+    <marker id="a-hist" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="8" markerHeight="8" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="mk-hist" d="M0,0 L10,5 L0,10 z"/></marker>
+  </defs>
+
+  <!-- edges (drawn first, nodes cover their ends) -->
+  <!-- master-old -> master: history only -->
+  <path class="e hist" d="M240 108 L346 108" marker-end="url(#a-hist)"/>
+  <text class="labsub halo" x="293" y="98" text-anchor="middle">ancestor only</text>
+
+  <!-- master <-> dev -->
+  <path class="e least" d="M520 80 C560 30, 640 30, 680 80" marker-end="url(#a-least)"/>
+  <text class="lab least halo" x="600" y="34" text-anchor="middle">3 merges master → dev</text>
+  <path class="e most" d="M550 100 L644 100" marker-end="url(#a-most)"/>
+  <text class="lab most halo" x="600" y="92" text-anchor="middle">19 ff</text>
+  <path class="e least" d="M650 124 L556 124" marker-end="url(#a-least)"/>
+  <text class="lab least halo" x="600" y="146" text-anchor="middle">4 PRs (2022)</text>
+
+  <!-- phase -> master: PR -->
+  <path class="e most" d="M450 310 L450 142" marker-end="url(#a-most)"/>
+  <text class="lab most halo" x="462" y="214">27 PRs</text>
+  <text class="labsub halo" x="462" y="230">every PR since #6</text>
+
+  <!-- master -> phase: catch-up merges -->
+  <path class="e common" d="M370 136 C290 180, 290 260, 370 308" marker-end="url(#a-common)"/>
+  <text class="lab common halo" x="300" y="214" text-anchor="end">6 catch-up merges</text>
+  <text class="labsub halo" x="300" y="230" text-anchor="end">master → branch before PR</text>
+
+  <!-- phase -> phase stacking -->
+  <path class="e least" d="M350 338 C300 330, 300 368, 346 362" marker-end="url(#a-least)"/>
+  <text class="lab least halo" x="296" y="354" text-anchor="end">1 stacked</text>
+  <text class="labsub halo" x="296" y="370" text-anchor="end">dev-p0 → dev-p1</text>
+
+  <!-- dev moved to feature tips (retired) -->
+  <path class="e retired" d="M550 322 C690 322, 750 250, 750 148" marker-end="url(#a-common)"/>
+  <text class="lab common halo" x="676" y="262">21 ff dev → feature tip</text>
+  <text class="labsub halo" x="676" y="278">15 branches, 24–26 Nov only</text>
+
+  <!-- role -> phase -->
+  <path class="e most" d="M450 530 L450 378" marker-end="url(#a-most)"/>
+  <text class="lab most halo" x="462" y="448">31 into phase</text>
+  <text class="labsub halo" x="462" y="464">22 merges + 9 ff · 8 phases</text>
+
+  <!-- phase -> role sync -->
+  <path class="e common" d="M540 376 C640 420, 640 500, 540 532" marker-end="url(#a-common)"/>
+  <text class="lab common halo" x="640" y="452">6 syncs back</text>
+  <text class="labsub halo" x="640" y="468">phase → role</text>
+
+  <!-- role -> role -->
+  <path class="e common" d="M350 556 C292 546, 292 594, 346 586" marker-end="url(#a-common)"/>
+  <text class="lab common halo" x="288" y="570" text-anchor="end">5 role → role</text>
+  <text class="labsub halo" x="288" y="586" text-anchor="end">backend → frontend/devops</text>
+
+  <!-- nodes -->
+  <g class="node ghost"><rect x="40" y="80" width="200" height="56" rx="6"/>
+    <text class="nname" x="140" y="104" text-anchor="middle">master-old</text>
+    <text class="nsub" x="140" y="123" text-anchor="middle">2021 history, untouched</text></g>
+  <g class="node"><rect x="350" y="80" width="200" height="60" rx="6"/>
+    <text class="nname" x="450" y="106" text-anchor="middle">master</text>
+    <text class="nsub" x="450" y="125" text-anchor="middle">release line · PR target</text></g>
+  <g class="node"><rect x="650" y="80" width="200" height="60" rx="6"/>
+    <text class="nname" x="750" y="106" text-anchor="middle">dev</text>
+    <text class="nsub" x="750" y="125" text-anchor="middle">mirror of master</text></g>
+  <g class="node"><rect x="350" y="312" width="200" height="64" rx="6"/>
+    <text class="nname" x="450" y="338" text-anchor="middle">dev-&lt;feature&gt;</text>
+    <text class="nsub" x="450" y="358" text-anchor="middle">feature or phase branch</text></g>
+  <g class="node"><rect x="350" y="532" width="200" height="64" rx="6"/>
+    <text class="nname" x="450" y="556" text-anchor="middle" style="font-size:13px">dev-&lt;feature&gt;-&lt;role&gt;</text>
+    <text class="nsub" x="450" y="577" text-anchor="middle">backend · frontend · devops · docs</text></g>
+  <g class="node ghost"><rect x="660" y="560" width="200" height="60" rx="6"/>
+    <text class="nname" x="760" y="585" text-anchor="middle">claude-memory</text>
+    <text class="nsub" x="760" y="605" text-anchor="middle">orphan · 16 commits · 0 merges</text></g>
+</svg>
+</section>
+
+<section>
+  <h2>Target flow, from December 2026</h2>
+  <p class="lede" style="margin-bottom:12px">Approved on 1 Dec 2026. Work goes up one level at a time, and only a release reaches <code>master</code>. Written up in <code>docs/branching.md</code> and <code>CLAUDE.md</code> by PR #34.</p>
+  <div class="map target">
+  <svg viewBox="0 0 900 300" role="img" aria-labelledby="tgt">
+    <title id="tgt">Target flow: role branch to feature branch by merge, feature branch to dev by pull request, dev to master by release pull request, then a tag on master</title>
+    <path class="e" d="M210 150 L254 150" marker-end="url(#a-most)"/>
+    <path class="e" d="M410 150 L454 150" marker-end="url(#a-most)"/>
+    <path class="e" d="M610 150 L654 150" marker-end="url(#a-most)"/>
+    <path class="e" d="M810 150 L840 150 L840 214" marker-end="url(#a-most)"/>
+    <path class="e alt" d="M740 120 C740 50, 560 50, 560 116" marker-end="url(#a-common)"/>
+    <path class="e alt" d="M700 186 C700 260, 600 260, 560 190" marker-end="url(#a-common)"/>
+    <text class="lab most halo" x="232" y="138" text-anchor="middle">merge</text>
+    <text class="lab most halo" x="432" y="138" text-anchor="middle">PR</text>
+    <text class="lab most halo" x="632" y="132" text-anchor="middle">release</text>
+    <text class="lab most halo" x="632" y="146" text-anchor="middle">PR</text>
+    <text class="lab common halo" x="650" y="44" text-anchor="middle">bring dev level after a release</text>
+    <text class="lab common halo" x="630" y="274" text-anchor="middle">hotfix merged back into dev</text>
+    <g class="node"><rect x="10" y="118" width="200" height="64" rx="6"/>
+      <text class="nname" x="110" y="144" text-anchor="middle" style="font-size:13px">dev-&lt;feature&gt;-&lt;role&gt;</text>
+      <text class="nsub" x="110" y="164" text-anchor="middle">builder branch</text></g>
+    <g class="node"><rect x="258" y="118" width="152" height="64" rx="6"/>
+      <text class="nname" x="334" y="144" text-anchor="middle" style="font-size:13px">dev-&lt;feature&gt;</text>
+      <text class="nsub" x="334" y="164" text-anchor="middle">one per phase or fix</text></g>
+    <g class="node"><rect x="458" y="118" width="152" height="64" rx="6"/>
+      <text class="nname" x="534" y="144" text-anchor="middle">dev</text>
+      <text class="nsub" x="534" y="164" text-anchor="middle">integration</text></g>
+    <g class="node"><rect x="658" y="118" width="152" height="64" rx="6"/>
+      <text class="nname" x="734" y="144" text-anchor="middle">master</text>
+      <text class="nsub" x="734" y="164" text-anchor="middle">released only</text></g>
+    <g class="node tagn"><rect x="790" y="218" width="100" height="40" rx="20"/>
+      <text class="nname" x="840" y="243" text-anchor="middle" style="font-size:13px">vX.Y.Z</text></g>
+  </svg>
+  </div>
+  <h3 style="font-family:var(--display);font-size:1rem;margin:18px 0 0">Releasing</h3>
+  <ol class="steps">
+    <li>Add the release heading to <code>CHANGELOG.md</code> on <code>dev-release-vX.Y.Z</code> and merge it into <code>dev</code> by PR.</li>
+    <li>Open a <code>Release vX.Y.Z</code> PR from <code>dev</code> into <code>master</code> and merge it when CI passes.</li>
+    <li>Tag the merge commit on <code>master</code> and push the tag. The release workflow builds the image.</li>
+    <li>Fast-forward <code>dev</code> to <code>master</code>, or merge <code>master</code> into <code>dev</code> if <code>dev</code> moved on.</li>
+  </ol>
+  <h3 style="font-family:var(--display);font-size:1rem;margin:18px 0 8px">What changes from the history</h3>
+  <div class="tablewrap">
+  <table class="changes">
+    <thead><tr><th>Flow</th><th>Until now</th><th>From now</th></tr></thead>
+    <tbody>
+      <tr><td>Feature PRs</td><td>Into <code>master</code> (27)</td><td>Into <code>dev</code></td></tr>
+      <tr><td>Into <code>master</code></td><td>Every merged feature</td><td>Release PRs from <code>dev</code>, and hotfixes</td></tr>
+      <tr><td><code>dev</code></td><td>Fast-forwarded to <code>master</code> after each PR (19)</td><td>Collects work, then brought level after each release</td></tr>
+      <tr><td>Catch-up merges</td><td><code>master</code> into feature branch (6)</td><td><code>dev</code> into feature branch</td></tr>
+      <tr><td>Phase branch base</td><td><code>master</code> or <code>dev</code> (identical)</td><td>Latest <code>dev</code></td></tr>
+      <tr><td>Role branches, <code>claude-memory</code></td><td colspan="2">No change</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Every flow, counted</h2>
+  <p class="lede" style="margin-bottom:12px">Merges are counted from merge commits on master; fast-forwards (ff) from GitHub's push history, which starts on 24 Nov 2026.</p>
+  <div class="tablewrap">
+  <table>
+    <thead><tr><th>From → to</th><th>How</th><th style="text-align:right">Count</th><th>Tier</th><th>When</th></tr></thead>
+    <tbody>
+      <tr><td><code>dev-&lt;feature&gt;-&lt;role&gt;</code> → <code>dev-&lt;feature&gt;</code></td><td>Merge commit (22) or ff (9)</td><td class="n">31</td><td><span class="tier most">Most followed</span></td><td>All 8 team phases, PR #22 to #32</td></tr>
+      <tr><td><code>dev-&lt;feature&gt;</code> → <code>master</code></td><td>Pull request, merge commit</td><td class="n">27</td><td><span class="tier most">Most followed</span></td><td>Every PR from #6 to #32</td></tr>
+      <tr><td><code>master</code> → <code>dev</code></td><td>Fast-forward after a PR merge</td><td class="n">19</td><td><span class="tier most">Most followed</span></td><td>After every PR since #16 (12 of 12 in the team era)</td></tr>
+      <tr><td><code>dev</code> → <code>dev-&lt;feature&gt;</code> tip</td><td>dev pushed forward to a feature branch</td><td class="n">21</td><td><span class="tier common">Common, retired</span></td><td>15 branches, 24 to 26 Nov only</td></tr>
+      <tr><td><code>master</code> → <code>dev-&lt;feature&gt;</code></td><td>Catch-up merge before the PR</td><td class="n">6</td><td><span class="tier common">Common</span></td><td>#7, #9, #13, #14, #16, #31</td></tr>
+      <tr><td><code>dev-&lt;feature&gt;</code> → <code>dev-&lt;feature&gt;-&lt;role&gt;</code></td><td>Sync back: merge (3) or ff (3)</td><td class="n">6</td><td><span class="tier common">Common</span></td><td>Live-rooms fixes, reactions, notifications</td></tr>
+      <tr><td><code>-backend</code> → <code>-frontend</code> / <code>-devops</code></td><td>Merge between role branches</td><td class="n">5</td><td><span class="tier common">Common</span></td><td>Notifications (4), production release (1)</td></tr>
+      <tr><td><code>dev</code> → <code>master</code></td><td>Pull request</td><td class="n">4</td><td><span class="tier least">Least followed</span></td><td>PRs #1 to #4, 2022</td></tr>
+      <tr><td><code>master</code> → <code>dev</code></td><td>Merge commit, not ff (PR #5 and 2 local merges)</td><td class="n">3</td><td><span class="tier least">Least followed</span></td><td>Sep 2022, 25 Nov 2026</td></tr>
+      <tr><td><code>dev-p0</code> → <code>dev-p1</code></td><td>Stacked feature branch</td><td class="n">1</td><td><span class="tier least">Least followed</span></td><td>25 Nov 2026</td></tr>
+      <tr><td><code>claude-memory</code> → anything</td><td>Never merged, by rule</td><td class="n">0</td><td><span class="tier least">Least followed</span></td><td>16 commits, one after each merged PR since #22</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section>
+  <h2>Three eras</h2>
+  <div class="eras" style="margin-top:12px">
+    <div class="era"><h3>Classic git-flow</h3><div class="when">2021 to Sep 2022 · PR #1 to #5</div>
+      <p><code>dev</code> → <code>master</code> by PR, then one PR back from <code>master</code> to <code>dev</code>. The 2021 line survives as <code>master-old</code>.</p></div>
+    <div class="era"><h3>Feature branches</h3><div class="when">24 to 26 Nov 2026 · PR #6 to #20</div>
+      <p>One <code>dev-&lt;feature&gt;</code> branch per PR into <code>master</code>. <code>dev</code> was pushed along to each feature tip, and <code>master</code> was merged into branches to catch up.</p></div>
+    <div class="era now"><h3>Agent-team phases</h3><div class="when">27 Nov to 1 Dec 2026 · PR #21 to #32</div>
+      <p>Phase branch off <code>master</code>/<code>dev</code>, role branches merged into it, one PR into <code>master</code>, then <code>dev</code> fast-forwarded and <code>claude-memory</code> updated. Followed every time.</p></div>
+  </div>
+</section>
+
+<section>
+  <h2>What stands out</h2>
+  <ul class="notes" style="margin-top:12px">
+    <li>No PR has targeted <code>dev</code> since 2022. <code>dev</code> only follows <code>master</code> by fast-forward, so it is a mirror, and today both point at the same commit (<code>555eaae</code>).</li>
+    <li>All 7 phase branches whose start GitHub recorded were cut when <code>dev</code> and <code>master</code> were identical, so "off <code>dev</code>" and "off <code>master</code>" have meant the same thing.</li>
+    <li>Role branches are often merged several times into their phase (up to 3 per role) as builders push fixes after review.</li>
+    <li>Five branches never reached <code>master</code>: <code>dev-replies-backend</code> and <code>dev-replies-frontend</code> (replaced by <code>-r3</code> and <code>-r2</code>), <code>dev-mentions-frontend</code> and <code>dev-notifications-mute-frontend</code> (their last 1 to 4 commits were left out of the phase merge), and <code>dev-release-v1.2</code> (open PR #33).</li>
+  </ul>
+</section>
+
+<p class="src">Sources: GitHub pull requests (33), <code>git log --merges origin/master</code>, and the GitHub repository activity feed (push, branch creation and PR merge events, 24 Nov to 1 Dec 2026). Fast-forwards before 24 Nov 2026 are not recorded and are not counted.</p>
+</div>
