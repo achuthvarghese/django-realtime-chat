@@ -79,12 +79,16 @@
     // Confirmation for destructive actions
 
     function confirmAction(form) {
-        if (!form.dataset.confirmTitle || typeof confirmDialog.showModal !== "function") {
+        return confirmWith(form.dataset.confirmTitle, form.dataset.confirmBody, form.dataset.confirmButton);
+    }
+
+    function confirmWith(title, body, button) {
+        if (!title || typeof confirmDialog.showModal !== "function") {
             return Promise.resolve(true);
         }
-        document.getElementById("confirm-title").textContent = form.dataset.confirmTitle;
-        document.getElementById("confirm-text").textContent = form.dataset.confirmBody || "";
-        document.getElementById("confirm-ok").textContent = form.dataset.confirmButton || "Confirm";
+        document.getElementById("confirm-title").textContent = title;
+        document.getElementById("confirm-text").textContent = body || "";
+        document.getElementById("confirm-ok").textContent = button || "Confirm";
         confirmDialog.returnValue = "";
         confirmDialog.showModal();
         return new Promise((resolve) => {
@@ -129,6 +133,67 @@
             if (button) button.disabled = false;
             notify("That didn't work. Check your connection and try again.");
         }
+    });
+
+    // Slash commands from the composer (chat.js): /leave and /invite @name
+    // do what the Details panel's buttons do. chat.js shows what comes back.
+    const say = (text) => document.dispatchEvent(new CustomEvent("relay:toast", { detail: { text } }));
+    const roomIdOf = () => JSON.parse(document.getElementById("room-id").textContent);
+    const composerInput = () => document.getElementById("message");
+
+    async function postGroup(action, data) {
+        const body = new FormData();
+        for (const [key, value] of data) body.append(key, value);
+        const response = await fetch(`/chat/rooms/${encodeURIComponent(roomIdOf())}/group/${encodeURIComponent(action)}/`, {
+            method: "POST",
+            credentials: "same-origin",
+            headers: { Accept: "application/json", "X-CSRFToken": csrf() },
+            body,
+        });
+        try {
+            return await response.json();
+        } catch (error) {
+            throw new Error(`HTTP ${response.status}, not JSON`);
+        }
+    }
+
+    async function commandLeave() {
+        const name = document.querySelector(".chat-head__title")?.textContent.trim() || "this group";
+        // Same words as the Details panel's Leave button, when it is loaded.
+        const form = panel.querySelector('form[action$="/group/leave/"]');
+        const ok = await confirmWith(
+            form?.dataset.confirmTitle || `Leave ${name}?`,
+            form ? form.dataset.confirmBody : "You\u2019ll stop receiving messages from this group.",
+            form?.dataset.confirmButton || "Leave"
+        );
+        if (!ok) return composerInput()?.focus();
+        try {
+            const result = await postGroup("leave", []);
+            if (!result.ok) return say(result.error || "Couldn\u2019t leave the group. Try again.");
+            if (result.redirect) window.location.assign(result.redirect);
+        } catch (error) {
+            console.warn("Relay: /leave failed.", error);
+            say("Couldn\u2019t leave the group. Check your connection and try again.");
+        }
+    }
+
+    async function commandInvite(username) {
+        if (!username) return say("Say who to invite, like /invite @name.");
+        try {
+            const result = await postGroup("add", [["members", username]]);
+            if (!result.ok) return say(result.error || "Couldn\u2019t add them. Try again.");
+            say(`Added @${username} to the group.`);
+            if (!panel.hidden) load();
+        } catch (error) {
+            console.warn("Relay: /invite failed.", error);
+            say("Couldn\u2019t add them. Check your connection and try again.");
+        }
+    }
+
+    document.addEventListener("relay:group-command", (event) => {
+        const { command, username } = event.detail || {};
+        if (command === "leave") commandLeave();
+        else if (command === "invite") commandInvite(username);
     });
 
     // Mute toggle: in place with JSON. The room row follows through the
