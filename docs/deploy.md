@@ -137,9 +137,12 @@ starts `.github/workflows/release.yml`, which runs the checks, builds the
 image, pushes `ghcr.io/<owner>/relay:X.Y.Z` and `:latest`, and creates the
 GitHub Release.
 
-1. Merge the work into `master` through a pull request.
-2. On `master`, add a heading for the release at the top of
-   `CHANGELOG.md`, above the phase headings:
+Work reaches `master` only through a release pull request from `dev`
+(see [branching.md](./branching.md)).
+
+1. On a branch off `dev`, add a heading for the release at the top of
+   `CHANGELOG.md`, above the phase headings, and merge it into `dev` by
+   pull request:
 
    ```markdown
    ## v1.2.3 (2026-12-01)
@@ -151,7 +154,9 @@ GitHub Release.
    The text under the heading becomes the GitHub Release notes. The heading
    must be in the commit you tag, because the workflow reads the changelog
    from the tag.
-3. Tag that commit and push the tag:
+2. Open a pull request from `dev` into `master` titled `Release v1.2.3`
+   and merge it once CI passes.
+3. Tag the merge commit on `master` and push the tag:
 
    ```sh
    git checkout master && git pull

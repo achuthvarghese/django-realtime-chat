@@ -78,7 +78,7 @@ and still lands as **one pull request**:
    URLs, JSON and socket frame shapes, CSS classes and `data-` hooks, error
    codes, and who owns which files. If the phase changes models,
    `database-designer` designs the schema and migrations first.
-2. **Branches.** The lead creates and pushes the phase branch off `dev`
+2. **Branches.** The lead creates and pushes the phase branch off the latest `dev`
    (e.g. `dev-replies`) and starts each builder as a sub session on it.
    Each builder works on its own branch (`dev-replies-backend`,
    `dev-replies-frontend`, `dev-replies-devops`) in its own container, so
@@ -99,8 +99,8 @@ and still lands as **one pull request**:
    sessions once the phase is merged.
 6. **One PR.** `docs-writer` (a sub agent in a worktree) updates the docs
    and CHANGELOG on its own branch; the lead merges it, pushes the phase branch and opens a single
-   PR into `master`. You review and merge it; the
-   lead then fast-forwards `dev`.
+   PR into `dev`. You review and merge it. A release later takes `dev`
+   into `master` and tags it; see [branching.md](./branching.md).
 
 Small changes don't need the team: the lead builds them directly.
 
