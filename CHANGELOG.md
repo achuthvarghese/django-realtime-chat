@@ -4,6 +4,22 @@ Changes are grouped by rework phase. Each phase lands as its own pull request
 into `dev`, and a release takes `dev` into `master` (see
 [docs/branching.md](./docs/branching.md)).
 
+## Unreleased
+
+Adds a keyboard shortcuts sheet and a colour for each group's avatar. Start
+with [Keyboard shortcuts](./docs/screens.md#keyboard-shortcuts) and
+[Group details](./docs/screens.md#group-details).
+
+### Added
+- Keyboard shortcuts sheet: press ? on the chat page (outside a text box), or
+  pick Keyboard shortcuts in the account menu. It lists every shortcut the app
+  has. Escape or × closes it.
+- Group colours: admins pick one of eight colours, or the default, for a
+  group's avatar in the Details panel. The change shows live for everyone, in
+  the sidebar, the chat header, the command palette and the muted list.
+- `Room.color` (migration `chat/0010_room_color`, no data change), a `color`
+  key in room JSON and frames, and the `color` action of the group endpoint.
+
 ## Phase 10e: command palette and slash commands
 
 Adds one search over your chats, people and messages, and slash commands in

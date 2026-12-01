@@ -32,19 +32,26 @@ applied to older accounts by migration `account/0002_conform_usernames`).
 | `id` | UUID primary key; used in URLs and the WebSocket path |
 | `name` | Up to 50 characters. Groups show it as the title; private rooms show the other person's name instead |
 | `type` | `private` (exactly two members, one per pair of people) or `group` |
+| `color` | A group's avatar colour: `coral`, `amber`, `lime`, `teal`, `sky`, `indigo`, `violet` or `rose` (`Room.Colors`), or `""` for the palette accent (the default). Admins set it in the Details panel. Always `""` for direct chats |
 | `members` | Many-to-many to `User` (`user.rooms`) through `Membership` |
 | `created_at` | Set on creation |
 | `created_by` | The group's creator (null for direct chats, or if the account is deleted) |
 
 Rooms are created by `chat/services.py`: `get_or_create_direct_room` and
-`create_group_room`. Group changes go through `chat/groups.py`.
+`create_group_room`. Group changes go through `chat/groups.py`; `set_color`
+changes `color`.
+
+Migration `chat/0010_room_color` adds `color` (a `CharField`, 10 characters,
+blank, default `""`). It changes no data, so every group keeps the palette
+accent until an admin picks a colour. On SQLite, Django rebuilds the
+`chat_room` table once to add it.
 
 ## `chat.Membership`
 
 | Field | Notes |
 | --- | --- |
 | `room`, `user` | Unique together (`room.memberships`, `user.memberships`) |
-| `is_admin` | Admins can rename, remove members, change admins and delete the group |
+| `is_admin` | Admins can rename, colour, remove members, change admins and delete the group |
 | `joined_at` | When they joined; decides who becomes admin when the last admin leaves |
 | `muted_at` | When the member muted the chat; null when not muted. Muting again keeps the first time. Settings lists muted chats newest first by it |
 

@@ -84,6 +84,7 @@ Use tokens, never literal colours, in components.
 | Type | `--font-display` (Sora), `--font-body` (Manrope), `--font-mono` (JetBrains Mono); `--text-xs` … `--text-2xl` |
 | Space and shape | `--space-1` … `--space-7`, `--radius-sm/md/lg`, `--shadow-float`, `--focus-ring` |
 | Density | `--row-pad-y`, `--row-line`, `--group-gap`, `--control-h` |
+| Group colours | `--gc-coral`, `--gc-amber`, `--gc-lime`, `--gc-teal`, `--gc-sky`, `--gc-indigo`, `--gc-violet`, `--gc-rose` (one per `Room.Colors` key), `--on-gc` (initials on them). Set in `core/static/core/css/tokens.css`: deep tones on light surfaces, soft tones on dark ones and the sidebar (light Paper uses deep there). `[data-color="<key>"]` sets `--gc` in `relay.css` |
 
 ## Components
 
@@ -137,6 +138,9 @@ Screen-specific components live with their screens:
 | `.chat-side__find`, `.chat-side__search-hint` | `chat/css/chat.css` | The search button in the room list header (shown below 1024px) and the `Ctrl K` / `⌘K` chip inside "Find a chat", hidden once you type in the field |
 | `.msg--action`, `.msg__action-name` | `chat/css/chat.css` | A `/me` message: its text is italic and `.msg__action-name` ("* Name") is bold italic |
 | `.slash-option__usage`, `.slash-option__desc`, `.confirm__check`, `.confirm__hint`, `.btn--danger-solid` | `chat/css/chat.css` | Slash command rows (they share the `@` list's look), the checkbox and hint in the Clear history dialog, and the solid red button that reads "Delete and clear" once the box is ticked |
+| `.avatar[data-color]` | `core/css/relay.css` | A group avatar in its colour: background `--gc`, initials `--on-gc`. Used by the sidebar, chat header, Details, the palette and the muted list. Without `data-color` the avatar keeps the palette accent |
+| `.color-pick`, `.color-pick__option`, `.color-pick__input`, `.color-pick__dot` | `chat/css/chat.css` | The Details colour picker: a fieldset of radio buttons, each a sample avatar with a visible focus ring. 44px options on coarse pointers |
+| `.shortcuts`, `.shortcuts__head`, `.shortcuts__body`, `.shortcuts__list`, `kbd[data-mod]` | `chat/css/chat.css` | The keyboard shortcuts sheet, a native modal `<dialog>` with one section per area. `kbd[data-mod]` shows ⌘ or Ctrl, set by `shortcuts.js` |
 | `.msg--target` | `chat/css/chat.css` | The message you jumped to: an accent tint (`color-mix(in srgb, var(--accent) 22%, transparent)`) that fades out over 1.6s. With reduced motion, a still 16% tint for the same time. `chat.js` removes the class |
 
 ### Transcript

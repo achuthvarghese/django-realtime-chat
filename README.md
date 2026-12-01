@@ -27,6 +27,10 @@ when the speaker changes.
   to search your chats, people and messages. Type `/` in the composer for
   `/clear`, `/invite`, `/leave` and `/me`. See
   [The command palette](./docs/screens.md#command-palette-and-search).
+- **Keyboard shortcuts**: press ? on the chat page for a sheet that lists
+  every shortcut. See [Keyboard shortcuts](./docs/screens.md#keyboard-shortcuts).
+- **Group colours**: admins pick one of eight colours for a group's avatar in
+  the Details panel. Everyone sees the change live.
 - **Mute and notifications**: mute a chat to hide its unread count (mentions
   and replies still get through), and get desktop browser notifications for
   direct messages, mentions, replies and reactions while Relay is in a
