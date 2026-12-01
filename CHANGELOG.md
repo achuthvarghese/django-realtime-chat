@@ -53,6 +53,28 @@ and [Slash commands](./docs/screens.md#slash-commands).
   mention rows stay, and they stop counting for you because the messages are
   hidden from you.
 
+## v1.2.0 (2026-12-01)
+
+Adds an optional authenticator app (two-step sign-in) on top of the recovery
+codes from v1.1.0. New setting for operators: `DJANGO_TOTP_KEY` (see
+[deploy.md](./docs/deploy.md)); without it, keys are encrypted with a key
+derived from `SECRET_KEY`.
+
+### Added
+- Authenticator app (Phase 12b): turn it on in Settings → Security. Signing in
+  then asks for a 6-digit code from the app after the password; a recovery code
+  also works. Operators can remove it with
+  `manage.py reset_password <username> --remove-2fa` or the admin action.
+
+### Changed
+- Admin sign-in goes through the site sign-in, with the same two steps.
+- The recover page accepts recovery codes only, not authenticator codes.
+- A signed-out page's sockets now close with `4401` and the page goes to
+  sign-in, instead of retrying forever.
+
+### Fixed
+- After a password change, the inbox no longer makes an extra reconnect round.
+
 ## Phase 12b: authenticator app
 
 Adds an optional second sign-in step with a 6-digit code from an authenticator
