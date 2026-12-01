@@ -69,19 +69,20 @@ deletes the row, so rejoining starts unmuted. Migration
 | --- | --- |
 | `id` | UUID primary key |
 | `content` | Text, 1 to 4000 characters after trimming (enforced by the consumer) |
-| `kind` | `text`, or `system` for group events written by the server |
+| `kind` | `text`, `action` for a `/me` line (shown as "* Name text"), or `system` for group events written by the server |
 | `room`, `user` | Where and by whom |
 | `created_at` | Set on creation; messages are ordered by it (indexed with `room`) |
 | `edited_at` | Set when the author edits the text |
 | `deleted_at` | Set when the author deletes it; `content` is emptied at the same time |
-| `visible_for` | Members who can still see the message. Set to all room members on send; **Clear history** removes the requesting user |
+| `visible_for` | Members who can still see the message. Set to all room members on send; **Clear history** removes the requesting user. Search and every "for you" count need the viewer to be here |
 | `reply_to` | The message this one replies to, or null. Foreign key to `Message` (`message.replies`), `on_delete=SET_NULL`, indexed. Never changed by an edit |
 | `mentions` | Members named with `@username` in the text. Many-to-many to `User` (`user.mentioned_in`) through [`Mention`](#chatmention); no column of its own |
 
 One check constraint, `message_reply_valid`, guards replies:
 `reply_to` is null, or the message is a `text` message and doesn't reply to
-itself. The consumer also checks that the original is in the same room, is a
-text message, isn't deleted and is visible to the sender (see
+itself. So an `action` message can't be a reply. The consumer also checks that
+the original is in the same room, is a text or action message, isn't deleted
+and is visible to the sender (see
 [the protocol](./websocket-protocol.md#save_message)).
 
 Quotes are live: the reply stores only the original's id, never a copy of its
@@ -95,12 +96,33 @@ reply shows no quote.
 Migration `chat/0005_message_reply_to` adds the field and the constraint. It
 needs no data migration.
 
+An `action` message is a text message written with `/me`. It works like a
+text message for mentions, reactions, edits, deletes, unread counts and
+notifications, and can't be a reply. The constant `Message.CONVERSATION_KINDS`
+holds the kinds people write (`text` and `action`), and every "is this a
+conversation message" filter uses it. `system` events are never in it.
+Migration `chat/0009_message_action_kind` only changes the `choices` of `kind`
+(an `AlterField`): no column changes and no data is touched.
+
+**Also delete my messages** (the Clear history option, `delete_own_messages`)
+sets `deleted_at` and empties `content` on every undeleted `text` or `action`
+message you wrote in the room, including ones you cleared from your view. It
+then deletes the reactions and mention rows of those messages, in the same
+transaction, with a fixed number of queries.
+
+Message search (`GET /chat/search/`) reads `content` with `icontains` and
+keeps only messages in your `visible_for`, not deleted, of kind `text` or
+`action`, in rooms you're a member of now. A message can't be found by someone
+who cleared it, joined after it or left the room. On SQLite, `LIKE` folds case
+for ASCII letters only, so `É` doesn't match `é`. There is no index for search,
+so it reads the messages you can see.
+
 `chat/presenters.py: message_data` turns a message into the JSON shape used by
 the page and the socket.
 
 ## `chat.Reaction`
 
-One person's emoji on one text message. A person can add several emoji to a
+One person's emoji on one text or action message. A person can add several emoji to a
 message, but only one of each.
 
 | Field | Notes |
@@ -132,8 +154,8 @@ Reactions stay when the person who reacted leaves the room, is removed or
 clears their history (after clearing, they can no longer change a reaction on
 a message they cleared). Deleting a message removes its reactions in the same
 transaction. Deleting the user, or removing the message row, removes them
-through the cascade. Only text messages can have reactions; system and
-deleted messages never do.
+through the cascade. Only text and action messages can have reactions;
+system and deleted messages never do.
 
 `chat/presenters.py: reactions_for_messages` builds the `reactions` list of
 every message object (see
@@ -145,7 +167,7 @@ changes no data and can be reversed.
 
 ## `chat.Mention`
 
-One member named with `@username` in one text message.
+One member named with `@username` in one message.
 
 | Field | Notes |
 | --- | --- |
@@ -184,7 +206,9 @@ the author who did. An unchanged edit keeps the rows as they are. Deleting a
 message removes its mentions in the same transaction, as with reactions.
 **Clear history** leaves the rows alone: a Mention records what the text
 says, so the author's view of their own message never changes when someone
-clears (which would reveal who did). Everything that is "for you" (the "@"
+clears (which would reveal who did). **Also delete my messages** is the one
+exception: it deletes the mention rows of the messages it deletes, because
+those messages no longer exist. Everything that is "for you" (the "@"
 count, `for_you`, and anything added later such as notifications) also
 requires the message to be in your `visible_for`, so cleared messages never
 count or surface for you. Deleting the user, or removing the
@@ -212,7 +236,7 @@ reversed.
 
 Updated when the user opens the room, sends a `read` frame, or sends a
 message. `chat/presence.py: unread_and_mentions` counts, for many rooms in one
-grouped query, the unread messages (text messages from others after
+grouped query, the unread messages (text and action messages from others after
 `last_read_at` that you can see and that aren't deleted) and how many of
 those are "for you": they mention you or reply to one of your messages that
 you can still see (groups only). Each room's `last_read_at` comes from a correlated subquery. Both

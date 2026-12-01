@@ -11,9 +11,16 @@ User = get_user_model()
 class Message(models.Model):
     class Kinds(models.TextChoices):
         TEXT = "text", "Text"
+        # "/me waves": a text message shown as "* Name waves". Behaves like
+        # text everywhere (mentions, reactions, edit, delete, unread), but
+        # can't be a reply.
+        ACTION = "action", "Action"
         # Group events ("Maya added Lee"); written by the server, never edited,
         # never counted as unread.
         SYSTEM = "system", "System"
+
+    # Kinds people write and read; everything except SYSTEM events.
+    CONVERSATION_KINDS = (Kinds.TEXT, Kinds.ACTION)
 
     id = models.UUIDField(
         primary_key=True, default=uuid.uuid4, editable=False, unique=True
@@ -60,6 +67,10 @@ class Message(models.Model):
     @property
     def is_system(self):
         return self.kind == self.Kinds.SYSTEM
+
+    @property
+    def is_action(self):
+        return self.kind == self.Kinds.ACTION
 
 
 class ReactionEmoji(models.TextChoices):

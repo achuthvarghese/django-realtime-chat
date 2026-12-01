@@ -155,7 +155,11 @@ def for_new_message(room, message, memberships, mentioned, reply_to_author):
 
     prefs = _preferences(reasons)
     sender = entries[author_pk].user if author_pk in entries else message.user
-    text = excerpt(message.content)
+    text = excerpt(
+        f"* {display_name(sender)} {message.content}"
+        if message.is_action
+        else message.content
+    )
     tag = f"room:{room.id}"
     results = []
     for pk, kind in reasons.items():

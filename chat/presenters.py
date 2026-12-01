@@ -34,6 +34,11 @@ def display_name(user):
     return user.get_full_name() or user.username
 
 
+def _full_name(first, last, username):
+    """display_name from the three fields ("" when there is no user)."""
+    return f"{first or ''} {last or ''}".strip() or username or ""
+
+
 def room_title(room, viewer):
     """The other person's name for a private room, else the room name."""
     if room.type == Room.RoomTypes.PRIVATE:
@@ -47,12 +52,24 @@ def _visible_texts(room, user):
     """Text messages in `room` that `user` can still see (either may be an
     OuterRef)."""
     return Message.objects.filter(
-        room=room, visible_for=user, deleted_at__isnull=True, kind=Message.Kinds.TEXT
+        room=room,
+        visible_for=user,
+        deleted_at__isnull=True,
+        kind__in=Message.CONVERSATION_KINDS,
     )
 
 
 def _summary_row(
-    room, user, last_content, last_at, last_user_id, unread, mentions=0, muted=False
+    room,
+    user,
+    last_content,
+    last_at,
+    last_user_id,
+    unread,
+    mentions=0,
+    muted=False,
+    last_kind="",
+    last_name="",
 ):
     """One sidebar row. `room.members` must be prefetched."""
     members = list(room.members.all())
@@ -67,6 +84,10 @@ def _summary_row(
         "last_content": last_content or "",
         "last_at": last_at,
         "last_is_mine": last_user_id == user.pk,
+        # "text" or "action" (an action previews as "* Name text"), and the
+        # author's display name; "" when there is no message.
+        "last_kind": last_kind or "",
+        "last_name": last_name or "",
         "unread": unread,
         # Unread messages that mention the user or reply to them (groups).
         "mentions": mentions,
@@ -111,6 +132,10 @@ def rooms_for(user, room_ids=None):
         last_content=Subquery(visible.values("content")[:1]),
         last_at=Subquery(visible.values("created_at")[:1]),
         last_user_id=Subquery(visible.values("user_id")[:1]),
+        last_kind=Subquery(visible.values("kind")[:1]),
+        last_first=Subquery(visible.values("user__first_name")[:1]),
+        last_last=Subquery(visible.values("user__last_name")[:1]),
+        last_username=Subquery(visible.values("user__username")[:1]),
         muted=_muted_by(OuterRef("pk"), user),
     )
     rooms = list(rooms)
@@ -124,6 +149,8 @@ def rooms_for(user, room_ids=None):
             room.last_user_id,
             *counts[room.pk],
             muted=room.muted,
+            last_kind=room.last_kind,
+            last_name=_full_name(room.last_first, room.last_last, room.last_username),
         )
         for room in rooms
     ]
@@ -163,7 +190,7 @@ def room_summaries_for_users(room_id, users):
         user_id__in=pks,
         message__room=room_id,
         message__deleted_at__isnull=True,
-        message__kind=Message.Kinds.TEXT,
+        message__kind__in=Message.CONVERSATION_KINDS,
     )
 
     # Newest message time each person can see, then the rows at those times
@@ -182,13 +209,17 @@ def room_summaries_for_users(room_id, users):
             "message__content",
             "message__created_at",
             "message__user_id",
+            "message__kind",
+            "message__user__first_name",
+            "message__user__last_name",
+            "message__user__username",
         )
-        for user_id, message_id, content, created_at, author_id in rows:
+        for user_id, message_id, content, created_at, author_id, *more in rows:
             if created_at != last_at[user_id]:
                 continue
             best = latest.get(user_id)
             if best is None or message_id > best[0]:
-                latest[user_id] = (message_id, content, created_at, author_id)
+                latest[user_id] = (message_id, content, created_at, author_id, *more)
 
     # Unread: messages from others after each person's last read (all of
     # them if they never opened the room), and in groups how many of those
@@ -238,8 +269,8 @@ def room_summaries_for_users(room_id, users):
         muted=_muted_by(room_id, OuterRef("pk"))
     )
     for viewer in viewers:
-        _id, content, created_at, author_id = latest.get(
-            viewer.pk, (None, None, None, None)
+        _id, content, created_at, author_id, kind, first, last, username = latest.get(
+            viewer.pk, (None, None, None, None, "", "", "", "")
         )
         summaries[viewer.pk] = _jsonable(
             _summary_row(
@@ -250,6 +281,8 @@ def room_summaries_for_users(room_id, users):
                 author_id,
                 *counts.get(viewer.pk, (0, 0)),
                 muted=viewer.muted,
+                last_kind=kind,
+                last_name=_full_name(first, last, username),
             )
         )
     return summaries

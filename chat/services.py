@@ -1,5 +1,5 @@
-"""Creating rooms (direct chats between two people and group rooms) and
-muting them."""
+"""Creating rooms (direct chats between two people and group rooms), muting
+them, searching messages and deleting one's own messages in a room."""
 
 import uuid
 
@@ -9,7 +9,7 @@ from django.db.models import Count, Q
 from django.utils import timezone
 
 from chat import live_rooms
-from chat.models import Membership, Room
+from chat.models import Membership, Mention, Message, Reaction, Room
 from chat.presenters import initials, room_title
 
 User = get_user_model()
@@ -175,3 +175,98 @@ def unmute_rooms(user, room_ids):
             ).update(muted_at=None)
             live_rooms.rooms_muted(user.pk, changed, False)
     return [str(room_id) for room_id in changed]
+
+
+# Message search
+
+SEARCH_MIN_LENGTH = 2
+SEARCH_MAX_LENGTH = 100
+SEARCH_LIMIT = 20
+SEARCH_EXCERPT_LENGTH = 120
+# How much text to keep before the first match in an excerpt.
+_EXCERPT_LEAD = 40
+
+
+def search_excerpt(content, query):
+    """The text on one line around the first match of `query`, at most
+    SEARCH_EXCERPT_LENGTH characters including "…" marks for cut ends."""
+    text = " ".join((content or "").split())
+    if len(text) <= SEARCH_EXCERPT_LENGTH:
+        return text
+    found = text.lower().find(" ".join(query.split()).lower())
+    start = max(0, found - _EXCERPT_LEAD) if found > 0 else 0
+    room_for = SEARCH_EXCERPT_LENGTH - (1 if start else 0)
+    end = start + room_for
+    if end < len(text):
+        end -= 1
+    return ("…" if start else "") + text[start:end] + ("…" if end < len(text) else "")
+
+
+def clean_search_query(query):
+    """The query as searched: trimmed, at most SEARCH_MAX_LENGTH characters;
+    "" when it is too short to search."""
+    query = (query or "").strip()[:SEARCH_MAX_LENGTH].strip()
+    return query if len(query) >= SEARCH_MIN_LENGTH else ""
+
+
+def search_messages(viewer, query):
+    """Up to SEARCH_LIMIT of `viewer`'s newest messages containing `query`
+    (see clean_search_query), as a list of Message objects with `user` and
+    `room` (and its members) loaded. Only rooms they are in now, and only
+    messages they can still see: not cleared, from before they joined,
+    deleted or system events. Two queries however many results."""
+    query = clean_search_query(query)
+    if not query:
+        return []
+    return list(
+        Message.objects.filter(
+            room__memberships__user=viewer,
+            visible_for=viewer,
+            deleted_at__isnull=True,
+            kind__in=Message.CONVERSATION_KINDS,
+            content__icontains=query,
+        )
+        .select_related("user", "room")
+        .prefetch_related("room__members")
+        .order_by("-created_at", "-id")[:SEARCH_LIMIT]
+    )
+
+
+# Deleting one's own messages
+
+DELETED_IDS_CHUNK = 500
+
+
+def delete_own_messages(user, room):
+    """Delete for everyone every message `user` wrote in `room` that isn't
+    deleted yet (text and action messages, including ones they cleared from
+    their own view): text and reactions and mentions go, as for a single
+    delete. Call inside a transaction.
+
+    Returns {pk of a current member: [ids of the deleted messages they could
+    see]} (members who saw none are left out), so each person's sockets are
+    told only about messages they could see. A fixed number of queries: the
+    messages are selected by subquery, never by a list of ids."""
+    mine = Message.objects.filter(
+        room=room,
+        user=user,
+        deleted_at__isnull=True,
+        kind__in=Message.CONVERSATION_KINDS,
+    )
+    members = list(room.memberships.values_list("user_id", flat=True))
+    seen = {}
+    rows = Message.visible_for.through.objects.filter(
+        message__in=mine, user_id__in=members
+    ).values_list("user_id", "message_id")
+    for user_pk, message_id in rows:
+        seen.setdefault(user_pk, []).append(str(message_id))
+    Reaction.objects.filter(message__in=mine).delete()
+    Mention.objects.filter(message__in=mine).delete()
+    mine.update(deleted_at=timezone.now(), content="")
+    return seen
+
+
+def clear_room_for(user, room):
+    """Hide every message in `room` from `user` (one query on the visibility
+    table; other members keep theirs)."""
+    Message.visible_for.through.objects.filter(user=user, message__room=room).delete()

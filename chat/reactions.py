@@ -53,7 +53,7 @@ def _target(user, room, message_id):
     message = Message.objects.filter(
         id=message_id,
         room=room,
-        kind=Message.Kinds.TEXT,
+        kind__in=Message.CONVERSATION_KINDS,
         deleted_at__isnull=True,
         visible_for=user,
     ).first()

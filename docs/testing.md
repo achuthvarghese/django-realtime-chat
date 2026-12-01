@@ -37,6 +37,7 @@ RELAY_TEST_REDIS_URL=redis://localhost:6379/0 pytest
 | `account/test_recovery.py` | Recovery codes: generating and consuming codes (format, one-time use, normalising, the set replacing the old one), the reset page (success, the generic failure, rate limits, password errors not counting), the Security page (create, regenerate, turn off, wrong password, no-store, the old address), signing out other sessions and sockets (sessions deleted, the current one kept, both socket types close with `4001`), `reset_password`, the admin (password change signs out, read-only list, superuser-only revoke) and `seed_demo` printing codes; a signed-out inbox socket is accepted, then closed with `4401` |
 | `account/test_totp.py` | The authenticator app: the key is encrypted at rest, setup (QR and key, restarting replaces the key, cannot restart when on, expiry, cleanup), codes (drift window, one use per step, spaces ignored, key rotation, an undecryptable key), turning it on and off (password, app or recovery code, throttle, other devices signed out, replayed codes), two-step sign-in (password alone doesn't sign in, pending expiry, a password reset ends it, cancel needs POST, recovery code at step two, throttle, `next`), the admin sign-in redirect, the Security page (no caching, query count), the recover page accepting recovery codes only, `reset_password --remove-2fa` and the admin action |
 | `core/test_production.py` | The health check, the version label, client addresses, the sign-in, sign-up and socket write limits, production settings, the deployment checks and the Redis timeout, listed below |
+| `chat/test_palette.py` | Message search, `/me` action messages, delete for everyone with Clear history, and the `/chat/?room=&message=` jump parameter, listed below |
 | `chat/test_mute.py` | Mute and Settings → Notifications, listed below |
 | `chat/test_notifications.py` | Browser notifications, listed below |
 | `chat/tests.py` | Chat view access, room list order and previews, history limit, initials, WebSocket auth, membership, message handling, broadcast shape, people search, direct and group creation, history paging, edit and delete, unread counts, presence, typing, the inbox socket, the chat page query budget, group rules and actions, removal over sockets, the group admin migration, room summaries, live room-list frames (added, renamed, removed, left, deleted), the live-room fixes, replies, reactions and mentions listed below |
@@ -113,6 +114,16 @@ New in `chat/tests.py` for mentions:
 | `TestMentionInboxFrames` | `room_activity` `for_you` and `mentions` per recipient (`"mention"`, `"reply"`, `null` for the sender); direct chats are never for you; `inbox_message` takes three queries and never reads the room |
 | `TestMentionSocketsRound2` | A reply to an original you cleared isn't for you; **Clear history** keeps mention rows (the author's view doesn't change) but they stop counting for you; an edit racing a delete changes nothing |
 | `TestMentionMigration` | `chat/0007_mention` applies and reverses |
+
+`chat/test_palette.py` (command palette, search, `/me` and clearing):
+
+| Class | Covers |
+| --- | --- |
+| `TestSearch` | `GET /chat/search/`: login and GET only; under 2 characters gives no results; the result shape; group titles and `is_group`; `/me` messages found; case-insensitive; only rooms you're in; cleared, deleted, system and pre-join messages hidden; `%` and `_` are literal; 20 results, newest first, ties by id; queries over 100 characters are cut; excerpts are short and around the match, with whitespace collapsed; 20 requests per 10 seconds, and short queries don't use the limit; query count stays flat |
+| `TestActionMessages` | `save_message` with `kind: "action"` is saved and broadcast; `text`, a missing kind, and invalid kinds (refused); an action can't be a reply, but a text message can reply to one; edit, delete, react, mentions, unread and mention counts work; history carries `kind`; the notification body is "* Name text" and text bodies are unchanged |
+| `TestActionConstraint` | The database refuses an action message as a reply |
+| `TestClearAndDeleteMine` | **Also delete my messages**: only your own messages, including ones you cleared; reactions and mentions on them are removed; each person's sockets get only the ids they could see; a plain clear keeps everyone's messages; `delete_mine` must be a boolean; only current members are told; the clear reaches all your tabs; room lists refresh; ids are sent in chunks of 500; the query count is flat; nothing to delete sends nothing |
+| `TestJumpParam` | `?message=` is passed on only when it is a valid UUID; a room without a message parameter, and a room you can't open (still redirected), behave as before |
 
 `chat/test_mute.py` (mute per chat):
 

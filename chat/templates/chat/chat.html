@@ -4,10 +4,13 @@
 {% block styles %}<link rel="stylesheet" href="{% static 'chat/css/chat.css' %}">{% endblock %}
 
 {% block body %}
-<div class="chat{% if room %} chat--room-open{% endif %}">
+<div class="chat{% if room %} chat--room-open{% endif %}"{% if room and jump_message_id %} data-jump-message="{{ jump_message_id }}"{% endif %}>
     <nav class="chat-side on-chrome" aria-label="Chats">
         <div class="chat-side__top">
             <a class="wordmark" href="{% url 'chat:chat' %}">relay</a>
+            <button class="btn btn--ghost btn--icon btn--sm chat-side__find" type="button" data-palette-open aria-haspopup="dialog" aria-label="Search chats, people and messages" title="Search">
+                <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            </button>
             <button class="btn btn--primary btn--sm chat-side__new" type="button" data-open-new-chat aria-haspopup="dialog">
                 <span aria-hidden="true">+</span><span class="chat-side__new-label">New chat</span>
             </button>
@@ -17,7 +20,8 @@
 
         <div class="chat-side__search"{% if not rooms %} hidden{% endif %}>
             <label class="visually-hidden" for="room-search">Find a chat</label>
-            <input class="input" type="search" id="room-search" placeholder="Find a chat" autocomplete="off">
+            <input class="input" type="search" id="room-search" placeholder="Find a chat" autocomplete="off" aria-keyshortcuts="Control+K Meta+K">
+            <span class="kbd chat-side__search-hint" data-palette-hint aria-hidden="true" hidden></span>
         </div>
 
         <p class="section-label chat-side__label">Chats</p>
@@ -33,7 +37,7 @@
                     </span>
                     <span class="room-link__text">
                         <span class="room-link__title">{{ r.title }}</span>
-                        <span class="room-link__preview">{% if r.last_content %}{% if r.last_is_mine %}You: {% endif %}{{ r.last_content|truncatechars:60 }}{% else %}No messages yet{% endif %}</span>
+                        <span class="room-link__preview">{% if r.last_content %}{% if r.last_kind == 'action' %}{{ '* '|add:r.last_name|add:' '|add:r.last_content|truncatechars:60 }}{% else %}{% if r.last_is_mine %}You: {% endif %}{{ r.last_content|truncatechars:60 }}{% endif %}{% else %}No messages yet{% endif %}</span>
                     </span>
                     <span class="room-link__meta">
                         <time class="room-link__time" {% if r.last_at %}datetime="{{ r.last_at|date:'c' }}" data-relative{% endif %}>{% if r.last_at %}{{ r.last_at|date:"H:i" }}{% endif %}</time>
@@ -148,7 +152,9 @@
         <dialog class="confirm" id="clear-dialog" aria-labelledby="clear-title">
             <form method="dialog" class="confirm__body">
                 <h2 id="clear-title">Clear history?</h2>
-                <p>Messages in {{ room_summary.title }} will be hidden for you. Other members keep theirs.</p>
+                <p>This hides the messages in {{ room_summary.title }} for you only. Everyone else still sees them.</p>
+                <label class="confirm__check"><input type="checkbox" id="clear-delete-mine" aria-describedby="clear-delete-hint"> <span>Also delete my messages for everyone</span></label>
+                <p class="confirm__hint" id="clear-delete-hint">Removes them for all members. Can't be undone.</p>
                 <div class="confirm__actions">
                     <button class="btn btn--ghost" value="cancel">Cancel</button>
                     <button class="btn btn--danger" value="clear" id="clear-confirm">Clear history</button>
@@ -205,6 +211,24 @@
     </form>
 </dialog>
 
+{# Command palette (palette.js): chats, people and messages. Rows are built as text. #}
+<dialog class="palette" id="palette" aria-label="Search Relay">
+    <div class="palette__box">
+        <div class="palette__q">
+            <svg class="icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <label class="visually-hidden" for="palette-input">Search chats, people and messages</label>
+            <input class="palette__input" id="palette-input" type="text" role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="Search chats, people and messages">
+            <button class="btn btn--ghost btn--sm palette__close" type="button" data-palette-close aria-label="Close search">esc</button>
+        </div>
+        <div class="palette__body">
+            <ul class="palette__list" id="palette-list" role="listbox" aria-label="Results"></ul>
+            <p class="palette__note" id="palette-note" hidden></p>
+        </div>
+        <p class="palette__foot" aria-hidden="true"><span>&#8593;&#8595; move</span><span>&#8629; open</span><span>/ in composer for commands</span></p>
+        <p class="visually-hidden" id="palette-status" role="status" aria-live="polite"></p>
+    </div>
+</dialog>
+
 <dialog class="new-chat" id="new-chat" aria-labelledby="new-chat-title">
     <div class="new-chat__head">
         <h2 id="new-chat-title">New chat</h2>
@@ -253,4 +277,5 @@
 <script src="{% static 'chat/js/details.js' %}" defer></script>
 <script src="{% static 'chat/js/new-chat.js' %}" defer></script>
 <script src="{% static 'chat/js/chat.js' %}" defer></script>
+<script src="{% static 'chat/js/palette.js' %}" defer></script>
 {% endblock %}

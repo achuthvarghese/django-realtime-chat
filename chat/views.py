@@ -11,7 +11,7 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
 
 from chat import groups, presence, services
-from chat.models import Message
+from chat.models import Message, Room
 from chat.presenters import (
     display_name,
     initials,
@@ -21,19 +21,28 @@ from chat.presenters import (
     reactions_for_messages,
     room_summaries,
     room_summary,
+    room_title,
     rooms_for,
 )
 from chat.services import (
     MAX_GROUP_NAME,
     RoomError,
+    clean_search_query,
     create_group_room,
     get_or_create_direct_room,
+    search_excerpt,
+    search_messages,
     search_people,
 )
+from core import ratelimit
 
 User = get_user_model()
 
 PAGE_SIZE = 50
+
+# Message search: at most SEARCH_LIMIT requests per SEARCH_WINDOW seconds per user.
+SEARCH_LIMIT = 20
+SEARCH_WINDOW = 10
 
 
 # What message_data reads, so a page doesn't load password hashes and other
@@ -124,6 +133,7 @@ ROOM_UNAVAILABLE = (
 def chat(request):
     room = None
     summary = None
+    jump_message_id = ""
     room_messages = []
     has_more = False
     members = []
@@ -137,6 +147,12 @@ def chat(request):
             messages.info(request, ROOM_UNAVAILABLE)
             return redirect("chat:chat")
         presence.mark_read(request.user, room)
+        # A search result opens ?room=<id>&message=<id>: the page scrolls to
+        # the message. Only a well-formed id is passed on.
+        try:
+            jump_message_id = str(uuid.UUID(request.GET.get("message", "")))
+        except ValueError:
+            jump_message_id = ""
 
     rooms = rooms_for(request.user)
     if room is not None:
@@ -160,6 +176,7 @@ def chat(request):
         "max_group_name": MAX_GROUP_NAME,
         "reaction_emoji": reaction_emoji_table(),
         "room_members": members,
+        "jump_message_id": jump_message_id,
     }
     return render(request, "chat/chat.html", context)
 
@@ -173,6 +190,41 @@ def people(request):
         name = display_name(user)
         results.append(
             {"username": user.username, "name": name, "initials": initials(name)}
+        )
+    return JsonResponse({"results": results})
+
+
+@login_required
+@require_GET
+def search(request):
+    """Message search for the command palette: JSON, newest first (see
+    services.search_messages). Plain text only; the client escapes it."""
+    query = clean_search_query(request.GET.get("q"))
+    if not query:
+        return JsonResponse({"results": []})
+    if not ratelimit.hit(f"search:{request.user.pk}", SEARCH_LIMIT, SEARCH_WINDOW):
+        return JsonResponse({"error": "Slow down"}, status=429)
+    results = []
+    for message in search_messages(request.user, query):
+        name = display_name(message.user)
+        title = room_title(message.room, request.user)
+        results.append(
+            {
+                "id": str(message.id),
+                "room": {
+                    "id": str(message.room_id),
+                    "title": title,
+                    "initials": initials(title),
+                    "is_group": message.room.type == Room.RoomTypes.GROUP,
+                },
+                "user": message.user.username,
+                "name": name,
+                "initials": initials(name),
+                "kind": message.kind,
+                "excerpt": search_excerpt(message.content, query),
+                "created_at": message.created_at.isoformat(),
+                "url": f"{room_url(message.room)}&message={message.id}",
+            }
         )
     return JsonResponse({"results": results})
 

@@ -180,6 +180,13 @@
             return;
         }
         container.classList.remove("msg__text--deleted");
+        if (data.kind === "action") {
+            // "/me waves" shows as "* Name waves".
+            const lead = document.createElement("span");
+            lead.className = "msg__action-name";
+            lead.textContent = `* ${data.name || data.user}`;
+            container.append(lead, " ");
+        }
         container.append(...mentionNodes(data.message, mentionsOf(data)));
         if (data.edited) {
             const edited = document.createElement("span");
@@ -483,15 +490,19 @@
             return nodes;
         }
 
+        const isAction = data.kind === "action";
+        // An action ("* Name text") always starts a new group, and so does the message after one.
         const continues =
             prev &&
             prev.kind !== "system" &&
+            prev.kind !== "action" &&
+            !isAction &&
             prev.user === data.user &&
             date - prevDate < GROUP_GAP_MS &&
             !data.reply_to; // a reply always starts a new group
 
         const row = document.createElement("div");
-        row.className = "msg" + (continues ? " msg--cont" : "") + (mine ? " msg--mine" : "") + (forYou(data) ? " msg--for-you" : "");
+        row.className = "msg" + (continues ? " msg--cont" : "") + (isAction ? " msg--action" : "") + (mine ? " msg--mine" : "") + (forYou(data) ? " msg--for-you" : "");
         row.dataset.id = data.id;
         row.tabIndex = -1;
 
@@ -518,7 +529,9 @@
             const inlineTime = document.createElement("span");
             inlineTime.className = "msg__inline-time";
             inlineTime.textContent = timeFormat.format(date);
-            body.append(name, inlineTime);
+            // An action carries the name in its text ("* Name waves").
+            if (isAction && !data.deleted) body.append(inlineTime);
+            else body.append(name, inlineTime);
         } else {
             const who = document.createElement("span");
             who.className = "visually-hidden";
@@ -672,6 +685,7 @@
         } else {
             data = { ...data, reactions: messages[index].reactions };
         }
+        if (!data.kind) data = { ...data, kind: messages[index].kind };
         messages[index] = data;
         const row = rowFor(data.id);
         if (!row) return;
@@ -681,6 +695,13 @@
         const text = row.querySelector(".msg__text");
         fillText(text, data);
         text.hidden = false;
+        // A deleted action has no "* Name" in its text: show the author like a deleted message does.
+        if (data.deleted && data.kind === "action" && !row.querySelector(".msg__name")) {
+            const who = document.createElement("span");
+            who.className = "msg__name";
+            who.textContent = speaker(data);
+            body.prepend(who);
+        }
         // The quote follows reply_to, as in buildRow: none on a deleted
         // message or when the original is gone (reply_to null).
         row.querySelector(".msg__quote")?.remove();
@@ -943,6 +964,24 @@
         }
     }
 
+    // "Also delete my messages for everyone" (a member's clear): each id
+    // shows as "Message deleted", and quotes of it follow.
+    function applyMessagesDeleted(ids) {
+        if (!Array.isArray(ids)) return;
+        let changed = false;
+        const loaded = new Map(messages.map((m) => [m.id, m]));
+        for (const id of ids) {
+            const found = loaded.get(id);
+            if (!found || found.deleted) continue;
+            const gone = { ...found, deleted: true, message: "", reactions: [], mentions: [] };
+            updateMessage(gone);
+            updateQuotesOf(gone);
+            changed = true;
+        }
+        // Previews and counts: the server's row may differ now.
+        if (changed) refreshRow();
+    }
+
     function updateHistoryStatus() {
         if (loadingOlder) {
             historyStatus.textContent = "Loading earlier messages…";
@@ -1006,7 +1045,7 @@
     // 10 pages) until it is.
     const JUMP_PAGE_SIZE = 100;
     const JUMP_MAX_PAGES = 10;
-    const TARGET_MS = 1600;
+    const TARGET_MS = 4000;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let jumping = false;
     let targetTimer = null;
@@ -1127,7 +1166,7 @@
     renderAll();
     scrollToEnd();
     // If the first page doesn't fill the pane there is nothing to scroll; load more.
-    (async () => {
+    const filled = (async () => {
         while (hasMore && scroller.scrollHeight <= scroller.clientHeight) {
             if (!(await loadOlder())) break;
         }
@@ -1167,6 +1206,14 @@
         clearTimeout(toastTimer);
         toast.hidden = true;
     }
+    // Other modules (details.js: /invite and /leave) say things here.
+    document.addEventListener("relay:toast", (event) => {
+        if (event.detail && event.detail.text) showToast(event.detail.text);
+    });
+    // The command palette picked a message in this room.
+    document.addEventListener("relay:jump-to", (event) => {
+        if (event.detail && event.detail.id) jumpTo(event.detail.id);
+    });
 
     // Connection
 
@@ -1277,6 +1324,8 @@
                 renderAll();
                 showToast("History cleared for you.");
                 refreshRow();
+            } else if (data.type === "messages_deleted") {
+                applyMessagesDeleted(data.ids);
             } else if (data.type === "reactions_updated") {
                 applyReactions(data.id, data.reactions);
             } else if (data.type === "room_updated") {
@@ -1507,15 +1556,67 @@
         }
     });
 
-    // Mention autocomplete. Typing "@" (not right after a letter, digit or
-    // underscore) and the start of a username or name opens a listbox of
-    // matching members (not you), at most 8. Up and Down move, Enter or Tab
-    // inserts "@username ", Escape closes; while it is open those keys do
-    // nothing else (no send, no edit-last, no cancelling the reply). A
-    // click or tap picks.
+    // Autocomplete popovers. One listbox (#mention-list) above the composer
+    // serves both "@" mentions and "/" commands; `popover` renders it, moves
+    // the highlight (aria-activedescendant on the textarea) and closes it.
+    // The caller keeps what the items mean and what picking one does.
+    //
+    // Mentions: typing "@" (not right after a letter, digit or underscore)
+    // and the start of a username or name opens a list of matching members
+    // (not you), at most 8. Commands: "/" as the first character lists the
+    // slash commands. Up and Down move, Enter or Tab picks, Escape closes;
+    // while a list is open those keys do nothing else (no send, no
+    // edit-last, no cancelling the reply). A click or tap picks.
 
-    const MENTION_MAX = 8;
-    const mentionList = document.getElementById("mention-list");
+    const POPOVER_MAX = 8;
+    const MENTION_MAX = POPOVER_MAX;
+    const popoverList = document.getElementById("mention-list");
+    const popover = (() => {
+        let count = 0;
+        let active = 0;
+        const optionId = (i) => `mention-option-${i}`;
+        const paint = () => {
+            [...popoverList.children].forEach((option, i) => option.setAttribute("aria-selected", String(i === active)));
+            input.setAttribute("aria-activedescendant", optionId(active));
+            popoverList.children[active]?.scrollIntoView({ block: "nearest" });
+        };
+        return {
+            // `build(option, item)` fills one <li> with text nodes and spans.
+            show(items, current, build, label) {
+                popoverList.setAttribute("aria-label", label);
+                const options = items.map((item, i) => {
+                    const option = document.createElement("li");
+                    option.className = "mention-option";
+                    option.id = optionId(i);
+                    option.setAttribute("role", "option");
+                    option.setAttribute("aria-selected", String(i === current));
+                    build(option, item);
+                    return option;
+                });
+                popoverList.replaceChildren(...options);
+                popoverList.hidden = false;
+                count = items.length;
+                active = current;
+                paint();
+            },
+            move(step) {
+                active = (active + step + count) % count;
+                paint();
+                return active;
+            },
+            hide() {
+                popoverList.hidden = true;
+                popoverList.replaceChildren();
+                count = 0;
+                input.removeAttribute("aria-activedescendant");
+            },
+            indexOf(target) {
+                const option = target.closest(".mention-option");
+                return option ? [...popoverList.children].indexOf(option) : -1;
+            },
+        };
+    })();
+
     // Polite status: how many match, said when the list opens or the
     // count changes (not on every arrow move); cleared when it closes.
     const mentionStatus = document.getElementById("mention-status");
@@ -1539,8 +1640,9 @@
 
     let mention = null; // { start, end, query, items, active } while open
     let dismissed = null; // "start:query" of a token you closed with Escape
+    let slash = null; // { mode, query, items, active } while open
+    let slashDismissed = null; // the composer text you closed the command list on
 
-    // The "@token" the caret is in or right after, or null.
     // The "@token" the caret is in or right after, or null. A token takes
     // the server's username characters (letters, digits, _ . + - and @ for
     // admin-made names) and any Unicode letter or digit, so display names in
@@ -1580,33 +1682,24 @@
         return [...byUser, ...byName].slice(0, MENTION_MAX);
     }
 
-    const optionId = (i) => `mention-option-${i}`;
+    // A person row: avatar, name and @handle (mentions and /invite).
+    function buildPersonOption(option, person) {
+        option.dataset.username = person.username;
+        const avatar = document.createElement("span");
+        avatar.className = "avatar mention-option__avatar";
+        avatar.setAttribute("aria-hidden", "true");
+        avatar.textContent = person.initials || initialsOf(person.name || person.username);
+        const name = document.createElement("span");
+        name.className = "mention-option__name";
+        name.textContent = person.name || person.username;
+        const handle = document.createElement("span");
+        handle.className = "mention-option__handle";
+        handle.textContent = `@${person.username}`;
+        option.append(avatar, name, " ", handle);
+    }
 
     function renderMention(previousCount) {
-        const options = mention.items.map((m, i) => {
-            const option = document.createElement("li");
-            option.className = "mention-option";
-            option.id = optionId(i);
-            option.setAttribute("role", "option");
-            option.setAttribute("aria-selected", String(i === mention.active));
-            option.dataset.username = m.username;
-            const avatar = document.createElement("span");
-            avatar.className = "avatar mention-option__avatar";
-            avatar.setAttribute("aria-hidden", "true");
-            avatar.textContent = m.initials || initialsOf(m.name || m.username);
-            const name = document.createElement("span");
-            name.className = "mention-option__name";
-            name.textContent = m.name || m.username;
-            const handle = document.createElement("span");
-            handle.className = "mention-option__handle";
-            handle.textContent = `@${m.username}`;
-            option.append(avatar, name, " ", handle);
-            return option;
-        });
-        mentionList.replaceChildren(...options);
-        mentionList.hidden = false;
-        input.setAttribute("aria-activedescendant", optionId(mention.active));
-        mentionList.children[mention.active]?.scrollIntoView({ block: "nearest" });
+        popover.show(mention.items, mention.active, buildPersonOption, "Mention someone");
         if (previousCount !== mention.items.length) sayMention(matchText(mention.items.length));
         renderHint();
     }
@@ -1615,20 +1708,21 @@
     // typing narrowed the list to nobody); otherwise it is cleared.
     function closeMention({ say = "" } = {}) {
         if (!mention) {
-            if (!say) sayMention(""); // a "No one matches" stays while you type on
+            if (!say && !slash) sayMention(""); // a "No one matches" stays while you type on
             return;
         }
         mention = null;
-        mentionList.hidden = true;
-        mentionList.replaceChildren();
-        input.removeAttribute("aria-activedescendant");
+        popover.hide();
         sayMention(say);
         renderHint();
     }
 
+    // /invite @name: the composer belongs to the command's people list.
+    const inviting = () => !isDirect && /^\/invite[ \t]/i.test(input.value);
+
     // Open, update or close the list for where the caret is now.
     function refreshMention() {
-        const token = tokenAtCaret();
+        const token = inviting() ? null : tokenAtCaret();
         if (!token || dismissed === `${token.start}:${token.query}`) return closeMention();
         const items = matchMembers(token.query);
         if (!items.length) return closeMention({ say: "No one matches" });
@@ -1637,16 +1731,6 @@
         const active = Math.max(0, items.findIndex((m) => m.username === keep));
         mention = { ...token, items, active };
         renderMention(previousCount);
-    }
-
-    function moveMention(step) {
-        const count = mention.items.length;
-        mention.active = (mention.active + step + count) % count;
-        for (const [i, option] of [...mentionList.children].entries()) {
-            option.setAttribute("aria-selected", String(i === mention.active));
-        }
-        input.setAttribute("aria-activedescendant", optionId(mention.active));
-        mentionList.children[mention.active].scrollIntoView({ block: "nearest" });
     }
 
     // Replace the typed token with "@username " (one space, unless one
@@ -1676,6 +1760,157 @@
         autosize();
     }
 
+    // Slash commands. "/" as the first character of the composer lists them
+    // (group-only ones are left out of direct chats); "/invite " then lists
+    // people who are not members yet. Picking /clear or /leave runs it, /me
+    // and /invite put their name in the composer for you to finish. A
+    // "/word" that is not a command is sent as plain text.
+
+    const COMMANDS = [
+        { name: "clear", usage: "/clear", desc: "Clear history for you", takesText: false },
+        { name: "invite", usage: "/invite @name", desc: "Add someone to this group", takesText: true, groupOnly: true },
+        { name: "leave", usage: "/leave", desc: "Leave this group", takesText: false, groupOnly: true },
+        { name: "me", usage: "/me text", desc: "", takesText: true },
+    ];
+    const availableCommands = () => COMMANDS.filter((c) => !c.groupOnly || !isDirect);
+    const commandsText = (n) => `${n} ${n === 1 ? "command" : "commands"}. Up and down to choose, Enter to select.`;
+    let peopleTimer = null;
+    let peopleSeq = 0; // answers to an older query are dropped
+
+    function slashContext() {
+        if (input.selectionStart !== input.selectionEnd) return null;
+        const value = input.value;
+        let match = /^\/(\S*)$/.exec(value);
+        if (match) return { mode: "commands", query: match[1].toLowerCase() };
+        match = /^\/invite[ \t]+@?(\S*)$/i.exec(value);
+        if (match && !isDirect) return { mode: "people", query: match[1] };
+        return null;
+    }
+
+    function buildSlashOption(option, item) {
+        if (item.username !== undefined) return buildPersonOption(option, item);
+        option.dataset.command = item.name;
+        const myName = members.find((m) => m.username === me)?.name || me;
+        const usage = document.createElement("span");
+        usage.className = "mention-option__name slash-option__usage";
+        usage.textContent = item.usage;
+        const desc = document.createElement("span");
+        desc.className = "slash-option__desc";
+        desc.textContent = item.name === "me" ? `Send an action, like \u201c* ${myName} waves\u201d` : item.desc;
+        option.append(usage, " ", desc);
+    }
+
+    function showSlash(context, items) {
+        const previousCount = slash ? slash.items.length : null;
+        const keep = slash && slash.mode === context.mode ? slash.items[slash.active] : null;
+        const active = Math.max(0, items.findIndex((item) => keep && (item.name || item.username) === (keep.name || keep.username)));
+        slash = { ...context, items, active };
+        popover.show(items, active, buildSlashOption, context.mode === "commands" ? "Commands" : "Invite someone");
+        if (previousCount !== items.length) {
+            sayMention(context.mode === "commands" ? commandsText(items.length) : matchText(items.length).replace("insert", "invite"));
+        }
+        renderHint();
+    }
+
+    function closeSlash({ say = "" } = {}) {
+        peopleSeq += 1;
+        clearTimeout(peopleTimer);
+        if (!slash) {
+            if (say) sayMention(say);
+            return;
+        }
+        slash = null;
+        if (!mention) popover.hide();
+        sayMention(say);
+        renderHint();
+    }
+
+    function refreshSlash() {
+        clearTimeout(peopleTimer);
+        const context = slashContext();
+        if (!context || slashDismissed === input.value) return closeSlash();
+        if (context.mode === "commands") {
+            peopleSeq += 1;
+            const items = availableCommands().filter((c) => c.name.startsWith(context.query));
+            if (!items.length) return closeSlash();
+            showSlash(context, items);
+            return;
+        }
+        if (!context.query) return closeSlash({ say: "Type a name to find someone to invite." });
+        const seq = (peopleSeq += 1);
+        peopleTimer = setTimeout(() => findInvitable(context, seq), 150);
+    }
+
+    async function findInvitable(context, seq) {
+        try {
+            const response = await fetch(`/chat/people/?q=${encodeURIComponent(context.query)}`, {
+                credentials: "same-origin",
+                headers: { Accept: "application/json" },
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const found = (await response.json()).results;
+            if (seq !== peopleSeq) return; // typed on since
+            const here = new Set(members.map((m) => m.username));
+            const items = (Array.isArray(found) ? found : []).filter((p) => p && !here.has(p.username)).slice(0, POPOVER_MAX);
+            if (!items.length) return closeSlash({ say: "No one to invite matches" });
+            showSlash(context, items);
+        } catch (error) {
+            console.warn("Relay: people search failed (/invite): %s", String(error));
+            if (seq !== peopleSeq) return;
+            closeSlash();
+            showToast("Couldn’t search people right now. Try again.");
+        }
+    }
+
+    const setComposer = (text) => {
+        input.value = text;
+        input.setSelectionRange(text.length, text.length);
+        autosize();
+    };
+
+    function runCommand(name, arg = "") {
+        if (name === "clear") openClear(input);
+        else if (name === "leave") document.dispatchEvent(new CustomEvent("relay:group-command", { detail: { command: "leave", room: roomId } }));
+        else if (name === "invite") {
+            document.dispatchEvent(
+                new CustomEvent("relay:group-command", { detail: { command: "invite", room: roomId, username: arg.replace(/^@/, "") } })
+            );
+        }
+    }
+
+    function pickSlash(index) {
+        const picked = slash && slash.items[index];
+        if (!picked) return;
+        const mode = slash.mode;
+        closeSlash();
+        if (mode === "people") {
+            setComposer("");
+            runCommand("invite", picked.username);
+        } else if (picked.takesText) {
+            setComposer(`/${picked.name} `);
+            slashDismissed = null;
+            refreshSlash();
+        } else {
+            setComposer("");
+            runCommand(picked.name);
+        }
+        input.focus();
+    }
+
+    // The command a sent line names, or null (then it is plain text).
+    // /clear and /leave take no words; /invite and /me need some.
+    function parseCommand(text) {
+        const match = /^\/([A-Za-z]+)(?:\s+([\s\S]*))?$/.exec(text);
+        if (!match) return null;
+        const name = match[1].toLowerCase();
+        const command = availableCommands().find((c) => c.name === name);
+        const arg = (match[2] || "").trim();
+        if (!command || (!command.takesText && arg)) return null;
+        return { name, arg };
+    }
+
+    const pickActive = () => (mention ? pickMention(mention.active) : pickSlash(slash.active));
+
     // A textarea can't take role="combobox" (so not aria-expanded either);
     // aria-activedescendant makes screen readers read the active option.
     input.setAttribute("aria-autocomplete", "list");
@@ -1683,33 +1918,53 @@
 
     input.addEventListener("input", () => {
         dismissed = null;
+        slashDismissed = null;
         refreshMention();
+        refreshSlash();
     });
     // The caret moved without typing (arrows, a click): follow it.
+    const followCaret = () => {
+        refreshMention();
+        refreshSlash();
+    };
     input.addEventListener("keyup", (event) => {
-        if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(event.key)) refreshMention();
+        if (["ArrowLeft", "ArrowRight", "Home", "End", "PageUp", "PageDown"].includes(event.key)) followCaret();
     });
-    input.addEventListener("click", refreshMention);
-    input.addEventListener("blur", closeMention);
+    input.addEventListener("click", followCaret);
+    input.addEventListener("blur", () => {
+        closeMention();
+        closeSlash();
+    });
 
     // Capture: runs before the composer's own keys (send, edit last,
     // cancel reply), which an open list takes over.
     composer.addEventListener(
         "keydown",
         (event) => {
-            if (!mention || event.target !== input || event.isComposing) return;
+            if ((!mention && !slash) || event.target !== input || event.isComposing) return;
             if (event.altKey || event.ctrlKey || event.metaKey) {
                 // Ctrl/Cmd/Alt+Enter sends as usual; the list goes first.
-                if (event.key === "Enter") closeMention();
+                if (event.key === "Enter") {
+                    closeMention();
+                    closeSlash();
+                }
                 return;
             }
             let handled = true;
-            if (event.key === "ArrowDown") moveMention(1);
-            else if (event.key === "ArrowUp") moveMention(-1);
-            else if ((event.key === "Enter" && !event.shiftKey) || (event.key === "Tab" && !event.shiftKey)) pickMention(mention.active);
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+                const step = event.key === "ArrowDown" ? 1 : -1;
+                const index = popover.move(step);
+                if (mention) mention.active = index;
+                else slash.active = index;
+            } else if ((event.key === "Enter" && !event.shiftKey) || (event.key === "Tab" && !event.shiftKey)) pickActive();
             else if (event.key === "Escape") {
-                dismissed = `${mention.start}:${mention.query}`;
-                closeMention();
+                if (mention) {
+                    dismissed = `${mention.start}:${mention.query}`;
+                    closeMention();
+                } else {
+                    slashDismissed = input.value;
+                    closeSlash();
+                }
             } else handled = false;
             if (!handled) return;
             event.preventDefault();
@@ -1718,11 +1973,12 @@
         true
     );
     // Keep focus in the textarea; the click picks.
-    mentionList.addEventListener("mousedown", (event) => event.preventDefault());
-    mentionList.addEventListener("click", (event) => {
-        const option = event.target.closest(".mention-option");
-        if (!option || !mention) return;
-        pickMention([...mentionList.children].indexOf(option));
+    popoverList.addEventListener("mousedown", (event) => event.preventDefault());
+    popoverList.addEventListener("click", (event) => {
+        const index = popover.indexOf(event.target);
+        if (index === -1 || (!mention && !slash)) return;
+        if (mention) pickMention(index);
+        else pickSlash(index);
     });
 
     // Replying: the bar above the composer says to whom; sending clears it.
@@ -1744,7 +2000,9 @@
         if (!hint) return;
         const text = mention
             ? "\u2191\u2193 choose \u00b7 \u21b5 insert \u00b7 Esc close"
-            : replyTarget
+            : slash
+              ? "\u2191\u2193 choose \u00b7 \u21b5 select \u00b7 Esc close"
+              : replyTarget
               ? "Esc cancel reply \u00b7 Shift \u21b5 new line"
               : baseHint;
         if (hint.textContent !== text) hint.textContent = text;
@@ -1810,6 +2068,40 @@
         const text = input.value.trim();
         if (!text) return;
         closeMention();
+        closeSlash();
+        const command = parseCommand(text);
+        const groupOnly = /^\/(invite|leave)(\s|$)/i.exec(text);
+        if (!command && isDirect && groupOnly) {
+            showToast(`/${groupOnly[1].toLowerCase()} works in groups only.`);
+            return;
+        }
+        if (command && command.name !== "me") {
+            if (command.name === "invite" && !command.arg) {
+                showToast("Say who to invite, like /invite @name.");
+                return;
+            }
+            setComposer("");
+            runCommand(command.name, command.arg);
+            input.focus();
+            return;
+        }
+        if (command) {
+            // "/me waves": an action, sent without the "/me ". It can't be a reply.
+            if (!command.arg) {
+                showToast("Add some words after /me.");
+                return;
+            }
+            if (replyTarget) {
+                cancelReply({ announce: false, focus: false });
+                showToast("/me can\u2019t be a reply.");
+            }
+            if (send({ type: "save_message", message: command.arg, kind: "action" })) {
+                input.value = "";
+                autosize();
+            }
+            input.focus();
+            return;
+        }
         const payload = { type: "save_message", message: text };
         if (replyTarget) payload.reply_to = replyTarget.id;
         if (send(payload)) {
@@ -1980,19 +2272,63 @@
 
     // The button lives in the Details panel, which is loaded later, so
     // listen on the document.
+    // "Also delete my messages for everyone" is off each time it opens.
     const dialog = document.getElementById("clear-dialog");
+    const deleteMine = document.getElementById("clear-delete-mine");
+    const clearConfirm = document.getElementById("clear-confirm");
+    // Ticked: the button says what will happen and turns solid red.
+    function syncClearButton() {
+        const on = !!(deleteMine && deleteMine.checked);
+        clearConfirm.textContent = on ? "Delete and clear" : "Clear history";
+        clearConfirm.classList.toggle("btn--danger-solid", on);
+    }
+    if (deleteMine) deleteMine.addEventListener("change", syncClearButton);
     let clearOpener = null;
+    function openClear(opener) {
+        if (typeof dialog.showModal !== "function" || dialog.open) return;
+        clearOpener = opener;
+        dialog.returnValue = "";
+        if (deleteMine) deleteMine.checked = false;
+        syncClearButton();
+        dialog.showModal();
+    }
     document.addEventListener("click", (event) => {
         const button = event.target.closest("[data-clear-room]");
-        if (!button || typeof dialog.showModal !== "function") return;
-        clearOpener = button;
-        dialog.returnValue = "";
-        dialog.showModal();
+        if (button) openClear(button);
     });
     dialog.addEventListener("close", () => {
-        if (dialog.returnValue === "clear") send({ type: "clear_room" });
+        if (dialog.returnValue === "clear") send({ type: "clear_room", delete_mine: !!(deleteMine && deleteMine.checked) });
         clearOpener?.focus();
     });
 
-    if (window.matchMedia("(min-width: 600px)").matches) input.focus();
+    // Arrived from a search result (?room=...&message=...): the server puts
+    // the id on the chat root. Jump to it once the first page is in, then
+    // drop it from the address so a reload doesn't jump again.
+    const jumpId = document.querySelector(".chat")?.dataset.jumpMessage;
+    if (jumpId) {
+        filled
+            .then(() => jumpTo(jumpId))
+            .catch((error) => console.warn("Relay: couldn't jump to the found message: %s", String(error)))
+            .finally(() => {
+                try {
+                    const url = new URL(window.location.href);
+                    url.searchParams.delete("message");
+                    window.history.replaceState(window.history.state, "", url);
+                } catch (error) {
+                    console.warn("Relay: couldn't tidy the address: %s", String(error));
+                }
+            });
+    } else {
+        // An invalid ?message= is dropped from the address too.
+        try {
+            const url = new URL(window.location.href);
+            if (url.searchParams.has("message")) {
+                url.searchParams.delete("message");
+                window.history.replaceState(window.history.state, "", url);
+            }
+        } catch (error) {
+            console.warn("Relay: couldn't tidy the address: %s", String(error));
+        }
+        if (window.matchMedia("(min-width: 600px)").matches) input.focus();
+    }
 })();
