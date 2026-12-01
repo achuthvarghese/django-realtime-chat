@@ -146,3 +146,35 @@
     .check { min-height: 44px; }
     .settings__device .btn { min-height: 44px; }
 }
+
+/* Security: authenticator app */
+.totp-setup { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+.totp-qr {
+    /* Always a light card with a quiet zone, so the code scans in dark mode. */
+    background: var(--qr-bg);
+    color: var(--qr-fg);
+    padding: var(--space-4);
+    border-radius: var(--radius-md, 12px);
+    border: 1px solid var(--line);
+    width: 224px;
+    max-width: 100%;
+    line-height: 0;
+}
+.totp-qr svg { width: 100%; height: auto; display: block; }
+.totp-key { display: flex; flex-direction: column; gap: var(--space-2); flex: 1 1 14rem; min-width: 0; }
+.totp-key__value {
+    font-family: var(--font-mono);
+    font-size: var(--text-md);
+    letter-spacing: 0.08em;
+    overflow-wrap: anywhere;
+    user-select: all;
+    padding: var(--space-2) var(--space-3);
+    background: var(--hover);
+    border-radius: var(--radius-sm);
+}
+@media (pointer: coarse) {
+    #security-totp .btn { min-height: 44px; }
+}
+@media (max-width: 520px) {
+    .totp-setup { justify-content: center; }
+}

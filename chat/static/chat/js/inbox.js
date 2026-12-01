@@ -518,10 +518,13 @@
         if (socket && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "ping" }));
     };
 
+    const SESSION_RECONNECT_MS = 300;
+    let sessionRetries = 0;
     function connect() {
         socket = new WebSocket(`${scheme}://${window.location.host}/inbox/`);
         const current = socket;
         current.addEventListener("open", () => {
+            sessionRetries = 0;
             // Resync on every open, the first one included: frames sent
             // between the page render and the socket joining its group
             // (or during a failed first attempt) are otherwise lost.
@@ -602,11 +605,21 @@
         });
         current.addEventListener("close", (event) => {
             clearInterval(pingTimer);
-            if (event.code === 4401) return;
+            // 4401: signed out (for example by another device): go to sign-in.
+            if (event.code === 4401) return window.location.assign("/account/login/");
             clearTimeout(reconnectTimer);
-            // 4001: the session changed; reconnect at once with the new cookie.
+            // 4001: the session changed. The socket closes while the page's own
+            // request may still be on its way back with the new cookie, so
+            // wait a moment, then retry quickly (twice at most) without
+            // growing the back-off; a refused handshake looks like a 1006.
             if (event.code === 4001) {
-                connect();
+                sessionRetries = 2;
+                reconnectTimer = setTimeout(connect, SESSION_RECONNECT_MS);
+                return;
+            }
+            if (sessionRetries > 0 && event.code === 1006) {
+                sessionRetries -= 1;
+                reconnectTimer = setTimeout(connect, SESSION_RECONNECT_MS * 2);
                 return;
             }
             attempts += 1;

@@ -17,7 +17,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.utils import timezone
 
-from account import recovery
+from account import recovery, totp
 from account.models import Preference
 from chat.mentions import (
     clear_mentions,
@@ -85,6 +85,9 @@ class Command(BaseCommand):
         )
         for username, codes in self.recovery_codes.items():
             self.stdout.write(f"Recovery codes for {username}: {' '.join(codes)}")
+        for username, (key, uri) in self.totp_keys.items():
+            self.stdout.write(f"Authenticator key for {username}: {key}")
+            self.stdout.write(f"Authenticator URI for {username}: {uri}")
 
     def remove(self):
         users = User.objects.filter(username__in=demo_usernames())
@@ -97,6 +100,7 @@ class Command(BaseCommand):
     def seed(self):
         now = timezone.now()
         self.recovery_codes = {}
+        self.totp_keys = {}
         users = {}
         for username, first, last, active, pref in data.USERS:
             user = User(
@@ -225,6 +229,13 @@ class Command(BaseCommand):
 
         for username in data.RECOVERY_CODES:
             self.recovery_codes[username] = recovery.generate(users[username])
+
+        for username in data.TOTP_USERS:
+            device = totp.start_setup(users[username])
+            device.confirmed_at = now
+            device.save(update_fields=["confirmed_at"])
+            key = totp.device_secret(device)
+            self.totp_keys[username] = (key, totp.provisioning_uri(device.user, key))
 
         for username, room_key, minutes in data.CLEARED:
             older = Message.objects.filter(

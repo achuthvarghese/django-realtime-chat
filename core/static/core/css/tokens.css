@@ -50,6 +50,10 @@
     --mine: #2ec4a6;
     --on-mine: #0f1412;
 
+    /* QR codes: always dark on white, in every palette and mode, so they scan. */
+    --qr-bg: #ffffff;
+    --qr-fg: #000000;
+
     /* Mode: light (default) */
     --bg: #f7f7f9;
     --surface: #ffffff;

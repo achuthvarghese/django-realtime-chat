@@ -8,3 +8,6 @@ channels-redis~=4.3.0
 redis~=8.2.0
 whitenoise~=6.12.0
 psycopg[binary]~=3.3.9
+pyotp~=2.12.2
+segno~=1.6.6
+cryptography~=50.0.1

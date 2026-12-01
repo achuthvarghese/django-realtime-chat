@@ -3,10 +3,12 @@
 | URL | Name | Who | Screen |
 | --- | --- | --- | --- |
 | `/` | `core:home` | Signed out | Home page. Signed-in users are redirected to `/chat/` |
-| `/account/login/` | `account:login` | Signed out | Sign in. Accepts a same-site `?next=`. After 5 failed sign-ins in 15 minutes for an account, or 20 for an address, further attempts are refused with "Please check your credentials." The name is normalised first (trimmed, lower case) |
+| `/account/login/` | `account:login` | Signed out | Sign in. Accepts a same-site `?next=`. With the authenticator app on, a right password goes to [Two-step sign-in](#two-step-sign-in) instead. After 5 failed sign-ins in 15 minutes for an account, or 20 for an address, further attempts are refused with "Please check your credentials." The name is normalised first (trimmed, lower case) |
 | `/account/signup/` | `account:signup` | Signed out | Create account; signs the new user in. Each POST counts; the 11th attempt from one address in an hour gets HTTP `429` and "Too many attempts. Please try again later." |
 | `/account/logout/` | `account:logout` | Signed in | POST only; returns to sign in |
-| `/account/recover/` | `account:recover` | Signed out (signed in: redirect to `/chat/`) | Reset a forgotten password with a recovery code. See [Recover account](#recover-account). Failed attempts: 5 per username or 20 per address in 15 minutes, then HTTP `429` "Too many attempts. Please try again later." |
+| `/account/login/verify/` | `account:login_verify` | Pending sign-in | Second step of sign-in: a 6-digit authenticator code or a recovery code. GET shows the form; POST `code`. Without a pending sign-in, redirects to `/account/login/`. A wrong code re-renders the form with HTTP `400` "That code didn't work."; too many attempts give HTTP `429` "Too many attempts. Please try again later." |
+| `/account/login/cancel/` | `account:login_cancel` | Pending sign-in | POST only; drops the pending sign-in and returns to `/account/login/` |
+| `/account/recover/` | `account:recover` | Signed out (signed in: redirect to `/chat/`) | Reset a forgotten password with a recovery code (an authenticator code is not accepted). See [Recover account](#recover-account). Failed attempts: 5 per username or 20 per address in 15 minutes, then HTTP `429` "Too many attempts. Please try again later." |
 | `/chat/` | `chat:chat` | Signed in | Room list; `?room=<uuid>` opens a room. A room you can't open (not a member, deleted, unknown or a bad id) redirects to `/chat/` with the notice "That chat isn’t available. You may have been removed, or it was deleted." |
 | `/chat/people/?q=` | `chat:people` | Signed in | JSON people search for New chat |
 | `/chat/rooms/<uuid>/messages/` | `chat:history` | Room members | JSON page of older messages: `?before=<message id>&limit=1..100`. `before` must be a message in this room that you can see; otherwise 400 `{"error": "Unknown message"}` |
@@ -22,14 +24,18 @@
 | `/account/settings/appearance/` | `account:appearance` | Signed in | GET shows the section; POST any of `palette`, `mode`, `density` (JSON when `Accept: application/json`) |
 | `/account/settings/notifications/` | `account:notifications` | Signed in | GET shows the section. POST saves the event settings: the no-JS form sends all five (`notify_direct`, `notify_mentions`, `notify_replies`, `notify_reactions`, `notify_show_text`; an unchecked box is off). Scripts send `field=<name>` plus that box's value when ticked, and only that setting is saved. JSON `{"ok": true, "notify_direct": true, …}` (all five) with `Accept: application/json`; an unknown `field` gives 400 `{"ok": false, "error": "Unknown setting"}`. Otherwise a redirect with "Notification settings saved." |
 | `/account/settings/notifications/unmute/` | `account:unmute` | Signed in | POST `rooms` (repeated room ids). Unmutes those of your own muted chats; other ids are ignored, and only the first 500 are looked at. JSON `{"ok": true, "unmuted": ["<uuid>", …]}`; otherwise a redirect with "Unmuted 2 chats." (or "Select the chats to unmute first." when nothing was ticked) |
-| `/account/settings/security/` | `account:settings_security` | Signed in | Security section: change password, recovery codes, sign out other devices. Shows new recovery codes once, right after they are created |
+| `/account/settings/security/` | `account:settings_security` | Signed in | Security section: change password, recovery codes, authenticator app, sign out other devices. Shows new recovery codes once, right after they are created |
 | `/account/settings/security/password/` | `account:security_password` | Signed in | POST `old_password`, `new_password1`, `new_password2`. Changes the password, signs out other devices and redirects to Security. Errors re-render the page with HTTP `400` |
 | `/account/settings/security/codes/` | `account:security_codes` | Signed in | POST `password` (current password) and `action`: `generate` (create or replace the set) or `revoke` (turn off). A wrong password re-renders the page with HTTP `400`. Generating redirects to Security, which shows the codes once |
+| `/account/settings/security/authenticator/setup/` | `account:totp_setup` | Signed in | POST `password`. Starts setup, or starts it again with a new key, and shows the QR code and key on the Security page. A wrong password re-renders the page with HTTP `400`. Does nothing when the app is already on |
+| `/account/settings/security/authenticator/confirm/` | `account:totp_confirm` | Signed in | POST `code`. Turns the app on with the first code from it. A wrong code re-renders the page with HTTP `400`; too many attempts give HTTP `429` |
+| `/account/settings/security/authenticator/cancel/` | `account:totp_cancel` | Signed in | POST; deletes a setup in progress. An app that is on is not changed |
+| `/account/settings/security/authenticator/disable/` | `account:totp_disable` | Signed in | POST `password` and `code` (an authenticator or a recovery code). Turns the app off. Errors re-render the page with HTTP `400`, too many attempts with `429` |
 | `/account/settings/security/sign-out-others/` | `account:sign_out_others` | Signed in | POST; signs out every other session of your account and keeps this one |
 | `/account/settings/password/` | `account:settings_password` | Signed in | Old address of Security. GET redirects (`301`) to `/account/settings/security/`; POST still changes the password |
 | `/styleguide/` | `core:styleguide` | Debug only | Component gallery |
 | `/healthz` | `core:healthz` | Anyone | JSON `{"status", "version", "db", "redis"}`; `200` when healthy, `503` when the database or Redis is down. No login; see [architecture.md](./architecture.md#health-check) |
-| `/<DJANGO_ADMIN_PATH>` | | Staff | Django admin. The path defaults to `/admin/` and is set with `DJANGO_ADMIN_PATH`. Its sign-in shares the sign-in limits above |
+| `/<DJANGO_ADMIN_PATH>` | | Staff | Django admin. The path defaults to `/admin/` and is set with `DJANGO_ADMIN_PATH`. Its sign-in is the site sign-in (`/account/login/`), with the second step when the app is on, and shares the limits above |
 | `ws(s)://<host>/chat/<uuid>` | | Room members | Live room socket, see [websocket-protocol.md](./websocket-protocol.md) |
 
 ## Home
@@ -69,6 +75,24 @@ Form behaviour:
 Sign-in has a **Forgot password?** link under the password field, which opens
 [Recover account](#recover-account).
 
+### Two-step sign-in
+
+If the account has the [authenticator app](#settings--security) on, a correct
+password doesn't sign you in. The page goes to **Enter your code**
+(`/account/login/verify/`). The help text names your account (`@lee`).
+
+- Enter the 6-digit code from your app, or a recovery code, in the field
+  "Authenticator or recovery code". **Verify** signs you in and opens the page
+  you asked for.
+- A used recovery code signs you in and says how many are left: "Signed in
+  with a recovery code. You have 9 left." With none left, it says so and points
+  to Settings → Security.
+- A wrong code shows "That code didn't work." The code is cleared from the
+  field. Five wrong codes in 15 minutes lock the second step for that account
+  (see [Rate limits](./architecture.md#rate-limits)).
+- **Cancel** returns to the sign-in form. The sign-in also ends after 5 minutes:
+  the form then shows "Sign-in timed out. Please start again."
+
 Create account lays its fields on a spine of four steps: **Account**
 (username, email), **Name**, **Password** (with the password rules as help
 text) and **Theme**. A step's node fills in once its fields are complete and
@@ -83,7 +107,7 @@ Styles `account/static/account/css/auth.css`, script
 
 `/account/recover/` (template `account/templates/account/recover.html`) is for
 someone who forgot their password and has a recovery code. It asks for a
-username, one code and the new password twice. The help text says: "No codes?
+username, one recovery code and the new password twice. The help text says: "No codes?
 Ask the person who runs this Relay to reset it." See
 [deploy.md](./deploy.md#reset-a-users-password) for the operator's side.
 
@@ -92,6 +116,9 @@ Ask the person who runs this Relay to reset it." See
   attempt.
 - Codes are not case or dash sensitive: `K3M9X-7Q2FH`, `k3m9x7q2fh` and
   `k3m9x-7q2fh` all work.
+- Only recovery codes work here. A six-digit code from the authenticator app
+  is refused with the same message as any other failure. The authenticator app
+  stays on after a reset.
 - A correct code is used up and can't be used again. The password is set,
   every other session of the account is signed out, and this browser is
   signed in. The page goes to Settings → Security with "Password reset. You
@@ -486,12 +513,13 @@ back.
 ### Settings → Security
 
 Template `account/templates/account/settings/security.html`. The page has
-three cards:
+four cards:
 
 | Card | Contents |
 | --- | --- |
 | **Change password** | Current password, then the new one twice, checked against the password rules. Success shows "Password changed. Other devices were signed out." and signs out every other session. Your browser stays signed in |
 | **Recovery codes** | Create, regenerate or turn off recovery codes (below) |
+| **Authenticator app** | Turn the second sign-in step on or off (below) |
 | **Sign out other devices** | One button. Signs out every other browser of your account and keeps this one. Shows "Signed out of other devices." |
 
 Recovery codes are opt-in. Each set has 10 one-time codes such as `k3m9x-7q2fh`.
@@ -516,6 +544,26 @@ the account has no codes. **Dismiss** hides it in this browser only
 doesn't show the banner.
 
 The old `/account/settings/password/` address redirects here.
+
+The **Authenticator app** card turns on an optional second step at sign-in: a
+6-digit code from an app such as Google Authenticator, 1Password or Aegis. The
+code is a 30-second, SHA-1 TOTP. Setup and turning it off need your current
+password.
+
+- **Off**: a short explanation and a password field with **Set up**. Setup shows
+  a QR code, and the key in groups of four with **Copy key**, then a field
+  "Enter the 6-digit code" with **Turn on**. **Cancel setup** drops the setup.
+  A setup that isn't finished within 1 hour expires. Starting setup again makes
+  a new key.
+- **On**: "On since <date>" and a form to **Turn off**. It needs your current
+  password and a code from the app or a recovery code. Recovery codes stay.
+- Turning it on signs out your other devices. If you have no recovery codes,
+  a new set is made and shown once, as on the Recovery codes card. Turning it
+  off signs out your other devices too.
+
+Wrong codes count towards the second-step limit for this account (5 in 15 minutes), the same as at sign-in.
+A lost phone with no recovery code can't be fixed here: an operator removes the
+app (see [deploy.md](./deploy.md#reset-a-users-password)).
 
 ## Notifications and mute
 

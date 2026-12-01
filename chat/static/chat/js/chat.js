@@ -1191,12 +1191,15 @@
     let rechecking = false; // the socket was closed on purpose to check
     const STILL_HERE_MS = 1000;
 
+    const SESSION_RECONNECT_MS = 300;
+    let sessionRetries = 0;
     function connect() {
         if (gone) return;
         setStatus(attempts === 0 && !everConnected ? "connecting" : "offline");
         socket = new WebSocket(socketUrl);
 
         socket.addEventListener("open", () => {
+            sessionRetries = 0;
             if (checkTimer) {
                 // The server accepts for a moment before refusing (4403 or
                 // 4404), so only an open socket that stays open means you're
@@ -1304,9 +1307,17 @@
             clearTimeout(reconnectTimer);
             // 4001: the session changed (password change, sign out other
             // devices). Reconnect at once with the new cookie; if this
-            // browser was signed out, the server answers 4401.
+            // browser was signed out, the server answers 4401. Wait a moment
+            // for the new cookie to arrive, then retry quickly (twice at most)
+            // without growing the back-off; a refused handshake is a 1006.
             if (event.code === 4001) {
-                connect();
+                sessionRetries = 2;
+                reconnectTimer = setTimeout(connect, SESSION_RECONNECT_MS);
+                return;
+            }
+            if (sessionRetries > 0 && event.code === 1006) {
+                sessionRetries -= 1;
+                reconnectTimer = setTimeout(connect, SESSION_RECONNECT_MS * 2);
                 return;
             }
             if (rechecking) {

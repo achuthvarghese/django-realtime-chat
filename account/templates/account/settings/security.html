@@ -60,6 +60,52 @@
     {% endif %}
 </section>
 
+<section class="card settings__section" id="security-totp" aria-labelledby="security-totp-label">
+    <h2 id="security-totp-label">Authenticator app</h2>
+    {% if totp.enabled %}
+    <p class="settings__status-line">On since <time datetime="{{ totp.confirmed_at|date:'c' }}">{{ totp.confirmed_at|date:"j M Y" }}</time></p>
+    <p class="settings__hint">Signing in asks for a 6-digit code from your app. A recovery code works too.</p>
+    <div role="alert">{% for error in totp_disable_form.non_field_errors %}<p class="notice notice--error">{{ error }}</p>{% endfor %}</div>
+    <form method="post" action="{% url 'account:totp_disable' %}" class="settings__form" novalidate>
+        {% csrf_token %}
+        <p class="settings__hint">To turn it off, enter your current password and a code from your app or a recovery code. Other devices will be signed out.</p>
+        {% include "account/partials/field.html" with field=totp_disable_form.password %}
+        {% include "account/partials/field.html" with field=totp_disable_form.code %}
+        <div><button class="btn btn--danger" type="submit">Turn off</button></div>
+    </form>
+    {% elif totp_setup %}
+    <p class="settings__hint">Scan this QR code with your authenticator app, or enter the key by hand. Then type the 6-digit code it shows to turn it on.</p>
+    <div class="totp-setup" data-totp-setup>
+        <div class="totp-qr" role="img" aria-label="QR code for the authenticator app">{{ totp_setup.qr_svg|safe }}</div>
+        <div class="totp-key">
+            <span class="field__label" id="totp-key-label">Setup key</span>
+            <code class="totp-key__value" aria-labelledby="totp-key-label" data-totp-key>{{ totp_setup.secret_groups }}</code>
+            <div class="recovery-actions">
+                <button class="btn btn--ghost" type="button" data-totp-copy hidden>Copy key</button>
+                <span class="field__hint settings__status" role="status" data-totp-status></span>
+            </div>
+        </div>
+    </div>
+    <div role="alert">{% for error in totp_confirm_form.non_field_errors %}<p class="notice notice--error">{{ error }}</p>{% endfor %}</div>
+    <form method="post" action="{% url 'account:totp_confirm' %}" class="settings__form" novalidate>
+        {% csrf_token %}
+        {% include "account/partials/field.html" with field=totp_confirm_form.code %}
+        <div class="recovery-actions">
+            <button class="btn btn--primary" type="submit">Turn on</button>
+            <button class="btn btn--ghost" type="submit" formaction="{% url 'account:totp_cancel' %}" formnovalidate>Cancel setup</button>
+        </div>
+    </form>
+    {% else %}
+    <p class="settings__hint">Add a second step to signing in: a 6-digit code from an app such as Google Authenticator, 1Password or Aegis.</p>
+    <div role="alert">{% for error in totp_start_form.non_field_errors %}<p class="notice notice--error">{{ error }}</p>{% endfor %}</div>
+    <form method="post" action="{% url 'account:totp_setup' %}" class="settings__form" novalidate>
+        {% csrf_token %}
+        {% include "account/partials/field.html" with field=totp_start_form.password %}
+        <div><button class="btn btn--primary" type="submit">Set up</button></div>
+    </form>
+    {% endif %}
+</section>
+
 <section class="card settings__section" id="security-devices" aria-labelledby="security-devices-label">
     <h2 id="security-devices-label">Sign out other devices</h2>
     <p class="muted">Ends every other session for your account. This device stays signed in.</p>

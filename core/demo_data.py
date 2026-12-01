@@ -11,6 +11,9 @@ DEMO_PASSWORD = "relay-demo-123"
 # run, shown nowhere else).
 RECOVERY_CODES = ["maya"]
 
+# Users with the authenticator app on; seed_demo prints each key once.
+TOTP_USERS = ["lee"]
+
 # username, first name, last name, active, (palette, mode, density) or None
 USERS = [
     ("maya", "Maya", "Rao", True, None),

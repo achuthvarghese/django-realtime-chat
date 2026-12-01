@@ -293,3 +293,50 @@ State rules:
   requests with the same code can't both succeed.
 - Codes are never shown in the admin. The admin list is read-only
   (see [deploy.md](./deploy.md#reset-a-users-password)).
+
+## `account.TOTPDevice`
+
+A user's [authenticator app](./architecture.md#authenticator-app), used for the
+second step of sign-in. Migration `account/0005_totpdevice` creates the table
+and changes no data: nobody has 2FA until they turn it on.
+
+| Field | Values | Default |
+| --- | --- | --- |
+| `user` | `OneToOneField` to `auth.User`, `related_name="totp_device"`, `CASCADE` | |
+| `secret` | Fernet token of the base32 key (max 200 characters). The plain key is never stored | |
+| `created_at` | When the row was made (setup start). Setups older than 1 hour expire | now |
+| `confirmed_at` | When the first code was checked. Set means 2FA is on | null |
+| `last_used_step` | Newest 30-second time step whose code was accepted | `0` |
+
+Constraints:
+
+- `CheckConstraint` `totp_step_nonneg`: `last_used_step >= 0`.
+- One row per user, through the `OneToOneField`.
+
+State rules:
+
+- **2FA on** is a row with `confirmed_at` set. Every check filters on it.
+- A row with `confirmed_at` null is a setup in progress. It never lets anyone
+  sign in. Setup rows older than 1 hour are ignored. Starting setup again
+  deletes the user's unconfirmed row and makes a new one.
+- Turning 2FA off deletes the row. Recovery codes are not touched.
+- A code is accepted for the previous, current and next 30-second step (about
+  30 seconds of clock drift each way). Each step is accepted once: a claim is
+  one conditional `UPDATE ... WHERE last_used_step < <step>`, so of two
+  requests with the same code, only one wins. Setup confirmation claims the step in the same update
+  that sets `confirmed_at`.
+
+Encryption key:
+
+- `secret` is encrypted with the keys in `DJANGO_TOTP_KEY` (env, comma-separated
+  Fernet keys). The first key encrypts. All keys decrypt, so you can rotate:
+  put the new key first and keep the old one after it. Stored values are not
+  re-encrypted when read, so keep an old key as long as any row still needs it.
+- Unset, one key is derived from `SECRET_KEY`. Rotating `SECRET_KEY` then makes
+  stored keys unreadable.
+- A value that can't be decrypted is logged and treated as no usable device.
+  Sign-in then accepts recovery codes only. It never causes a 500 error.
+- Generate a key with
+  `python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
+
+See [setup.md](./setup.md#environment-variables) for the variables.

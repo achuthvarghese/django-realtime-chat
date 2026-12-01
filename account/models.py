@@ -82,3 +82,31 @@ class RecoveryCode(models.Model):
 
     def __str__(self):
         return f"Recovery code for {self.user}"
+
+
+class TOTPDevice(models.Model):
+    """A user's authenticator app (optional two-step sign-in). See
+    account/totp.py. "2FA on" means `confirmed_at` is set; a row without it
+    is a setup in progress.
+
+    `secret` is a Fernet token of the base32 key, never the key itself.
+    `last_used_step` is the newest 30-second step accepted, so a code works
+    once."""
+
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="totp_device"
+    )
+    secret = models.CharField(max_length=200)
+    created_at = models.DateTimeField(default=timezone.now)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    last_used_step = models.BigIntegerField(default=0)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(last_used_step__gte=0), name="totp_step_nonneg"
+            )
+        ]
+
+    def __str__(self):
+        return f"Authenticator app for {self.user}"

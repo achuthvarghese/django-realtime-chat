@@ -272,11 +272,9 @@ class RecoverForm(BaseForm):
         return password2
 
 
-class RecoveryCodesForm(BaseForm):
-    """Turn recovery codes on (or replace them) or off. Both need the
-    current password."""
-
-    ACTIONS = ("generate", "revoke")
+class PasswordConfirmForm(BaseForm):
+    """A form that needs the current password. Guessing it here would
+    otherwise bypass the sign-in limit, so failures share its counters."""
 
     password = forms.CharField(
         label="Current password",
@@ -284,23 +282,18 @@ class RecoveryCodesForm(BaseForm):
         strip=False,
         widget=password_input("current-password"),
     )
-    action = forms.ChoiceField(
-        choices=[(a, a) for a in ACTIONS],
-        widget=forms.HiddenInput,
-        error_messages={"invalid_choice": "Choose what to do with your codes."},
-    )
 
     def __init__(self, *args, user=None, request=None, **kwargs):
         self.user = user
         self.request = request
+        # Set when a limit refused the attempt (the view answers 429).
+        self.throttled = False
         super().__init__(*args, **kwargs)
 
     def clean(self):
         cleaned = super().clean()
         password = cleaned.get("password")
         if password and self.user is not None:
-            # Guessing the password here would otherwise bypass the sign-in
-            # limit, so failures share its counters.
             if throttle.is_blocked(self.request, self.user.username):
                 self.add_error(
                     "password",
@@ -312,6 +305,73 @@ class RecoveryCodesForm(BaseForm):
                     "password", forms.ValidationError("That password isn't correct.")
                 )
         return cleaned
+
+
+class RecoveryCodesForm(PasswordConfirmForm):
+    """Turn recovery codes on (or replace them) or off. Both need the
+    current password."""
+
+    ACTIONS = ("generate", "revoke")
+
+    action = forms.ChoiceField(
+        choices=[(a, a) for a in ACTIONS],
+        widget=forms.HiddenInput,
+        error_messages={"invalid_choice": "Choose what to do with your codes."},
+    )
+
+
+class TOTPStartForm(PasswordConfirmForm):
+    """Set up the authenticator app: needs the current password."""
+
+
+class TOTPConfirmForm(BaseForm):
+    """The first code from the app, to finish setup. The view checks it."""
+
+    code = forms.CharField(
+        label="Enter the 6-digit code",
+        max_length=16,
+        widget=text_input(
+            "one-time-code",
+            inputmode="numeric",
+            pattern="[0-9 ]*",
+            spellcheck="false",
+            autofocus=True,
+        ),
+    )
+
+    def clean_code(self):
+        return "".join(self.cleaned_data["code"].split())
+
+
+class TOTPDisableForm(PasswordConfirmForm):
+    """Turn the authenticator app off: password and a current code (from
+    the app, or a recovery code). The code is checked after the password,
+    with the same 2FA limits as sign-in."""
+
+    code = forms.CharField(
+        label="Authenticator or recovery code",
+        max_length=64,
+        widget=text_input(
+            "one-time-code",
+            autocapitalize="none",
+            spellcheck="false",
+        ),
+    )
+
+
+class LoginVerifyForm(BaseForm):
+    """Step two of sign-in: an authenticator code or a recovery code."""
+
+    code = forms.CharField(
+        label="Authenticator or recovery code",
+        max_length=64,
+        widget=text_input(
+            "one-time-code",
+            autocapitalize="none",
+            spellcheck="false",
+            autofocus=True,
+        ),
+    )
 
 
 class AppearanceForm(forms.Form):

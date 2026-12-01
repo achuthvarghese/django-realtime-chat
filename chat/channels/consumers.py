@@ -114,6 +114,10 @@ class ChatConsumer(WebsocketConsumer):
     def connect(self):
         self.user = self.scope.get("user")
         if self.user is None or not self.user.is_authenticated:
+            # Accept first: a close before accept is an HTTP 403 to the
+            # browser (a bare 1006), so the page couldn't tell it was signed
+            # out and would retry forever.
+            self.accept()
             self.close(code=CloseCode.UNAUTHENTICATED)
             return
 
@@ -624,6 +628,10 @@ class InboxConsumer(WebsocketConsumer):
     def connect(self):
         self.user = self.scope.get("user")
         if self.user is None or not self.user.is_authenticated:
+            # Accept first: a close before accept is an HTTP 403 to the
+            # browser (a bare 1006), so the page couldn't tell it was signed
+            # out and would retry forever.
+            self.accept()
             self.close(code=CloseCode.UNAUTHENTICATED)
             return
         join_user_group(self)

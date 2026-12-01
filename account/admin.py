@@ -1,34 +1,38 @@
 from django.contrib import admin, messages
-from django.contrib.admin.forms import AdminAuthenticationForm
 from django.contrib.admin.utils import unquote
 from django.contrib.auth import get_user_model
 from django.contrib.auth.admin import UserAdmin
-from django.core.exceptions import ValidationError
+from django.db.models import Exists, OuterRef
+from django.http import QueryDict
+from django.shortcuts import redirect
+from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 
-from account import recovery, sessions, throttle
-from account.models import Preference, RecoveryCode
+from account import recovery, sessions, totp
+from account.models import Preference, RecoveryCode, TOTPDevice
 
 User = get_user_model()
 
 
-class ThrottledAdminLoginForm(AdminAuthenticationForm):
-    """The admin sign-in shares the site's failure counters, so it can't be
-    used to guess passwords around the limit."""
+def admin_login(request, extra_context=None):
+    """The admin has no sign-in of its own: it uses the site's two steps
+    (password, then authenticator code when 2FA is on), then returns here."""
+    index = reverse("admin:index")
+    if request.user.is_active and request.user.is_staff:
+        return redirect(index)
+    next_url = request.GET.get("next") or index
+    if not url_has_allowed_host_and_scheme(
+        next_url,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        next_url = index
+    query = QueryDict(mutable=True)
+    query["next"] = next_url
+    return redirect(f"{reverse('account:login')}?{query.urlencode()}")
 
-    def clean(self):
-        username = self.cleaned_data.get("username")
-        if username and self.cleaned_data.get("password"):
-            if throttle.is_blocked(self.request, username):
-                raise self.get_invalid_login_error()
-            try:
-                return super().clean()
-            except ValidationError:
-                throttle.record_failure(self.request, username)
-                raise
-        return super().clean()
 
-
-admin.site.login_form = ThrottledAdminLoginForm
+admin.site.login = admin_login
 
 
 @admin.register(Preference)
@@ -41,6 +45,37 @@ class PreferenceAdmin(admin.ModelAdmin):
 class RevokingUserAdmin(UserAdmin):
     """Setting a password in the admin signs the user out everywhere else,
     like every other password change."""
+
+    list_display = UserAdmin.list_display + ("two_factor",)
+    actions = ["remove_totp"]
+
+    def get_queryset(self, request):
+        confirmed = TOTPDevice.objects.filter(
+            user=OuterRef("pk"), confirmed_at__isnull=False
+        )
+        return super().get_queryset(request).annotate(_two_factor=Exists(confirmed))
+
+    @admin.display(description="2FA", boolean=True, ordering="_two_factor")
+    def two_factor(self, obj):
+        return obj._two_factor
+
+    def has_remove_totp_permission(self, request):
+        # Taking someone's second step away is for superusers only.
+        return request.user.is_superuser
+
+    @admin.action(
+        description="Remove authenticator app (of the selected users)",
+        permissions=["remove_totp"],
+    )
+    def remove_totp(self, request, queryset):
+        users = list(queryset.filter(totp_device__isnull=False))
+        for user in users:
+            totp.disable(user)
+        self.message_user(
+            request,
+            f"Removed the authenticator app of {len(users)} user(s).",
+            messages.SUCCESS,
+        )
 
     def user_change_password(self, request, id, form_url=""):
         # Changing your own password here keeps your admin session (its key

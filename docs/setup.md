@@ -57,6 +57,8 @@ root is loaded automatically; real environment variables take precedence.
 | `DJANGO_ADMIN_PATH` | `admin/` | URL prefix of the Django admin. Must end with `/`. |
 | `DJANGO_SESSION_COOKIE_AGE` | `1209600` (14 days) | Session lifetime in seconds. |
 | `DJANGO_RECOVERY_CODE_KEY` | unset | Key for hashing [recovery codes](./architecture.md#recovery-codes). Unset, the key is derived from `DJANGO_SECRET_KEY`, so rotating the secret key invalidates every code. Set it to a random value (`python3 -c "import secrets; print(secrets.token_urlsafe(50))"`) and keep it when you rotate `DJANGO_SECRET_KEY`. Setting or changing it invalidates the codes made under the old key. |
+| `DJANGO_TOTP_KEY` | unset | Comma-separated Fernet keys that encrypt the [authenticator app](./architecture.md#authenticator-app) secrets. The first key encrypts and all keys decrypt, so you can rotate. Unset, one key is derived from `DJANGO_SECRET_KEY`, so rotating the secret key makes stored app secrets unreadable (those users sign in with recovery codes only). Generate a key with `python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`. Keep an old key in the list while any stored secret still needs it. |
+| `RELAY_TOTP_ISSUER` | `Relay` | The issuer name the authenticator app shows above the account name (the username). |
 | `DJANGO_CONN_MAX_AGE` | `0` | Seconds a Postgres connection is kept open. `0` opens a new connection per request. Used only with `DATABASE_URL`; `60` is a common choice. |
 | `DATABASE_URL` | unset | A `postgres://` (or `postgresql://`) URL. Switches the database from SQLite to Postgres. |
 | `RELAY_VERSION` | `dev` | The release label shown in Settings and `/healthz`. The production image sets it. |
@@ -216,3 +218,10 @@ nobody has codes until they create a set. The Settings section "Password" is
 now "Security" (`/account/settings/security/`); the old address redirects.
 Set `DJANGO_RECOVERY_CODE_KEY` before you rotate `DJANGO_SECRET_KEY` (see the
 [environment variables](#environment-variables)).
+
+`account/0005_totpdevice` creates the `account_totpdevice` table for the
+[authenticator app](./data-model.md#accounttotpdevice). It changes no data:
+nobody has the second sign-in step until they turn it on. This release adds
+three dependencies, so install `requirements.txt` again (or rebuild the image):
+`pyotp`, `segno` and `cryptography`. Set `DJANGO_TOTP_KEY` before you rotate
+`DJANGO_SECRET_KEY`, the same way as the recovery code key.

@@ -31,6 +31,9 @@ when the speaker changes.
 - **Account recovery**: opt-in recovery codes let you reset a forgotten
   password yourself. Changing a password signs out your other devices. See
   [Recover account](./docs/screens.md#recover-account).
+- **Authenticator app (optional)**: a second sign-in step with a 6-digit code
+  from an app such as Google Authenticator or 1Password. Turn it on in
+  Settings → Security. See [Two-step sign-in](./docs/screens.md#two-step-sign-in).
 - **Infinite scroll** through history, 50 messages at a time.
 - **Presence, typing and unread**: online dots, "… is typing…", per-room unread
   badges and a count in the tab title.
@@ -100,7 +103,7 @@ Background notes: [Channels setup][config_channels.md],
 ## Project layout
 
 ```
-account/            sign in, create account, sign out, settings, recovery codes, Preference model
+account/            sign in, create account, sign out, settings, recovery codes, authenticator app, Preference model
 chat/               rooms, messages, chat screen, starting chats, history
 chat/channels/      ChatConsumer (one room) and InboxConsumer (presence, activity)
 chat/presence.py    online status, unread and mention counts

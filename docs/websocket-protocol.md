@@ -27,7 +27,7 @@ the Django session cookie identifies the user.
 
 | Situation | Result |
 | --- | --- |
-| Not signed in | Closed before accepting, code `4401` |
+| Not signed in | Accepted, then closed at once with code `4401`. (A refused handshake reaches the browser as a bare `1006`, so the page couldn't tell it was signed out) |
 | Malformed or unknown room id | Accepted, sends an `error` with `code: 404`, closes with `4404` |
 | Signed in but not a member | Accepted, sends an `error` with `code: 403`, closes with `4403` |
 | Member | Accepted and joined to the room's group |
@@ -52,8 +52,8 @@ it doesn't return to the list by itself.
 
 | Code | Meaning | Client behaviour |
 | --- | --- | --- |
-| `4001` | The user's sessions changed (see below) | Room and inbox sockets: reconnect at once, with the browser's current cookie |
-| `4401` | Not signed in, or the session was revoked | Room socket: the page goes to sign-in. Inbox socket: no reconnect |
+| `4001` | The user's sessions changed (see below) | Room and inbox sockets: reconnect after 300 ms, with the browser's current cookie. A `1006` close (refused handshake) is retried once more after 600 ms; any other close uses the normal back-off |
+| `4401` | Not signed in, or the session was revoked | Room and inbox sockets: the page goes to sign-in. No reconnect |
 | `4403` | Not a member of the room any more | Room socket: "You're no longer in" pane |
 | `4404` | Room unknown or deleted | Room socket: "was deleted" pane |
 | `4429` | Too many refused write frames (flood) | The page shows offline and waits 10 seconds before it reconnects (other closes back off from 1 to 15 seconds) |
@@ -69,13 +69,17 @@ in the browser that made the change. The revoke happens when:
 - the password is changed in Settings → Security, or by a recovery code
   reset (the current browser keeps its session);
 - "Sign out other devices" is used (the current browser keeps its session);
+- the authenticator app is turned on or off in Settings → Security (the
+  current browser keeps its session);
 - the password is changed or the account is deactivated outside Relay's
-  views, for example in the admin or by `reset_password`.
+  views, for example in the admin or by `reset_password` (also with
+  `--remove-2fa`).
 
-The browser reconnects at once. If its session is still valid, the socket
-opens again. If the session was revoked, the connection is refused with
-`4401`, and the room page goes to sign-in. There is no separate frame for this:
-the close code is the signal.
+The browser reconnects after 300 ms. If its session is still valid, the socket
+opens again. If the session was revoked, the socket is accepted and closed
+with `4401`, and the page goes to sign-in. Quick reconnects are not repeated
+forever: after a `4001` close the browser retries only on a `1006` close, at
+most twice. There is no separate frame for this: the close code is the signal.
 
 Codes 4000 to 4999 are reserved for applications, and these are Relay's.
 
@@ -469,7 +473,7 @@ refusals (on connect, or when membership is checked on a frame).
 ws[s]://<host>/inbox/
 ```
 
-Signed-in users only; otherwise the socket closes with `4401`. Each open
+Signed-in users only; otherwise the socket is accepted and closes with `4401`. Each open
 inbox socket is recorded as a `Connection`. You are **online** while any of
 your connections was seen in the last 90 seconds.
 

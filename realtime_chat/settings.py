@@ -85,6 +85,12 @@ if not SECRET_KEY:
 # every recovery code. Set it to keep codes valid across a rotation.
 RECOVERY_CODE_KEY = os.environ.get("DJANGO_RECOVERY_CODE_KEY", "")
 
+# Authenticator app (account/totp.py). TOTP_KEYS: Fernet keys, comma-separated;
+# the first encrypts, all decrypt (rotation). Empty: one is derived from
+# SECRET_KEY, so rotating SECRET_KEY then makes stored keys unreadable.
+TOTP_KEYS = env_list("DJANGO_TOTP_KEY", "")
+TOTP_ISSUER = os.environ.get("RELAY_TOTP_ISSUER", "Relay") or "Relay"
+
 ALLOWED_HOSTS = env_list(
     "DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1,[::1]" if DEBUG else ""
 )
