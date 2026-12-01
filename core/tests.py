@@ -154,7 +154,10 @@ class TestSeedDemo:
         assert User.objects.count() == len(demo_data.USERS)
         assert Room.objects.count() == len(demo_data.ROOMS)
         assert Message.objects.count() == (
-            len(demo_data.SCRIPT) + demo_data.FILLER_COUNT + len(demo_data.SYSTEM)
+            len(demo_data.SCRIPT)
+            + len(demo_data.ACTIONS)
+            + demo_data.FILLER_COUNT
+            + len(demo_data.SYSTEM)
         )
         design = Room.objects.get(name="Design team")
         admins = set(
