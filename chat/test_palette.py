@@ -270,6 +270,17 @@ class TestSearch:
         other.force_login(arjun)
         assert search(other, "deploy").status_code == 200
 
+    def test_short_queries_dont_use_the_rate_limit(self, client, maya, dm):
+        say(dm, maya, "deploy")
+        client.force_login(maya)
+        for _ in range(SEARCH_LIMIT + 5):
+            assert search(client, "d").json() == {"results": []}
+        assert search(client, "deploy").status_code == 200
+
+    def test_excerpt_matches_across_collapsed_whitespace(self):
+        text = "word " * 40 + "alpha beta " + "tail " * 40
+        assert "alpha beta" in services.search_excerpt(text, "alpha \n  beta")
+
     def test_query_count_is_flat(self, client, maya, dm):
         client.force_login(maya)
         say(dm, maya, "deploy 0")
@@ -587,6 +598,7 @@ class TestClearAndDeleteMine:
         await socket.send_json_to({"type": "clear_room", "delete_mine": value})
         frame = await socket.receive_json_from(timeout=2)
         assert frame["type"] == "error" and frame["for"] == "clear_room"
+        assert frame["message"] == "Invalid value"
         await database_sync_to_async(mine.refresh_from_db)()
         assert mine.deleted_at is None
         assert await database_sync_to_async(

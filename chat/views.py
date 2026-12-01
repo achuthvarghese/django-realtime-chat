@@ -199,9 +199,11 @@ def people(request):
 def search(request):
     """Message search for the command palette: JSON, newest first (see
     services.search_messages). Plain text only; the client escapes it."""
+    query = clean_search_query(request.GET.get("q"))
+    if not query:
+        return JsonResponse({"results": []})
     if not ratelimit.hit(f"search:{request.user.pk}", SEARCH_LIMIT, SEARCH_WINDOW):
         return JsonResponse({"error": "Slow down"}, status=429)
-    query = clean_search_query(request.GET.get("q"))
     results = []
     for message in search_messages(request.user, query):
         name = display_name(message.user)

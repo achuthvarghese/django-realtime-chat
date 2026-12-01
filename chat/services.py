@@ -193,7 +193,7 @@ def search_excerpt(content, query):
     text = " ".join((content or "").split())
     if len(text) <= SEARCH_EXCERPT_LENGTH:
         return text
-    found = text.lower().find(query.lower())
+    found = text.lower().find(" ".join(query.split()).lower())
     start = max(0, found - _EXCERPT_LEAD) if found > 0 else 0
     room_for = SEARCH_EXCERPT_LENGTH - (1 if start else 0)
     end = start + room_for
