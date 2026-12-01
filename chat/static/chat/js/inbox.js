@@ -51,8 +51,8 @@
         return chars.length > PREVIEW_LENGTH ? chars.slice(0, PREVIEW_LENGTH - 1).join("") + "…" : chars.join("");
     }
 
-    // An action reads "* Name text" (the server sends it that way in room
-    // rows) and never gets a "You: " in front.
+    // Text previews get "You: " for your own messages. Actions are decided by
+    // kind (never by a "* " prefix) and read "* Name text" with no "You: ".
     const previewText = (content, mine) => (mine ? "You: " : "") + truncate(content);
     const messagePreview = (message, mine) =>
         message.kind === "action" && !message.deleted
