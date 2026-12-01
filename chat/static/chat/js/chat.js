@@ -530,7 +530,7 @@
             inlineTime.className = "msg__inline-time";
             inlineTime.textContent = timeFormat.format(date);
             // An action carries the name in its text ("* Name waves").
-            if (isAction) body.append(inlineTime);
+            if (isAction && !data.deleted) body.append(inlineTime);
             else body.append(name, inlineTime);
         } else {
             const who = document.createElement("span");
@@ -695,6 +695,13 @@
         const text = row.querySelector(".msg__text");
         fillText(text, data);
         text.hidden = false;
+        // A deleted action has no "* Name" in its text: show the author like a deleted message does.
+        if (data.deleted && data.kind === "action" && !row.querySelector(".msg__name")) {
+            const who = document.createElement("span");
+            who.className = "msg__name";
+            who.textContent = speaker(data);
+            body.prepend(who);
+        }
         // The quote follows reply_to, as in buildRow: none on a deleted
         // message or when the original is gone (reply_to null).
         row.querySelector(".msg__quote")?.remove();
@@ -962,8 +969,9 @@
     function applyMessagesDeleted(ids) {
         if (!Array.isArray(ids)) return;
         let changed = false;
+        const loaded = new Map(messages.map((m) => [m.id, m]));
         for (const id of ids) {
-            const found = messages.find((m) => m.id === id);
+            const found = loaded.get(id);
             if (!found || found.deleted) continue;
             const gone = { ...found, deleted: true, message: "", reactions: [], mentions: [] };
             updateMessage(gone);
@@ -1037,7 +1045,7 @@
     // 10 pages) until it is.
     const JUMP_PAGE_SIZE = 100;
     const JUMP_MAX_PAGES = 10;
-    const TARGET_MS = 1600;
+    const TARGET_MS = 4000;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
     let jumping = false;
     let targetTimer = null;
@@ -1762,7 +1770,7 @@
         { name: "clear", usage: "/clear", desc: "Clear history for you", takesText: false },
         { name: "invite", usage: "/invite @name", desc: "Add someone to this group", takesText: true, groupOnly: true },
         { name: "leave", usage: "/leave", desc: "Leave this group", takesText: false, groupOnly: true },
-        { name: "me", usage: "/me text", desc: "Send an action, like “* You waves”", takesText: true },
+        { name: "me", usage: "/me text", desc: "", takesText: true },
     ];
     const availableCommands = () => COMMANDS.filter((c) => !c.groupOnly || !isDirect);
     const commandsText = (n) => `${n} ${n === 1 ? "command" : "commands"}. Up and down to choose, Enter to select.`;
@@ -1782,12 +1790,13 @@
     function buildSlashOption(option, item) {
         if (item.username !== undefined) return buildPersonOption(option, item);
         option.dataset.command = item.name;
+        const myName = members.find((m) => m.username === me)?.name || me;
         const usage = document.createElement("span");
         usage.className = "mention-option__name slash-option__usage";
         usage.textContent = item.usage;
         const desc = document.createElement("span");
         desc.className = "slash-option__desc";
-        desc.textContent = item.desc;
+        desc.textContent = item.name === "me" ? `Send an action, like \u201c* ${myName} waves\u201d` : item.desc;
         option.append(usage, " ", desc);
     }
 
@@ -1811,7 +1820,7 @@
             return;
         }
         slash = null;
-        popover.hide();
+        if (!mention) popover.hide();
         sayMention(say);
         renderHint();
     }
@@ -2061,6 +2070,11 @@
         closeMention();
         closeSlash();
         const command = parseCommand(text);
+        const groupOnly = /^\/(invite|leave)(\s|$)/i.exec(text);
+        if (!command && isDirect && groupOnly) {
+            showToast(`/${groupOnly[1].toLowerCase()} works in groups only.`);
+            return;
+        }
         if (command && command.name !== "me") {
             if (command.name === "invite" && !command.arg) {
                 showToast("Say who to invite, like /invite @name.");
@@ -2079,7 +2093,6 @@
             }
             if (replyTarget) {
                 cancelReply({ announce: false, focus: false });
-                announce("/me can\u2019t be a reply");
                 showToast("/me can\u2019t be a reply.");
             }
             if (send({ type: "save_message", message: command.arg, kind: "action" })) {
@@ -2262,12 +2275,21 @@
     // "Also delete my messages for everyone" is off each time it opens.
     const dialog = document.getElementById("clear-dialog");
     const deleteMine = document.getElementById("clear-delete-mine");
+    const clearConfirm = document.getElementById("clear-confirm");
+    // Ticked: the button says what will happen and turns solid red.
+    function syncClearButton() {
+        const on = !!(deleteMine && deleteMine.checked);
+        clearConfirm.textContent = on ? "Delete and clear" : "Clear history";
+        clearConfirm.classList.toggle("btn--danger-solid", on);
+    }
+    if (deleteMine) deleteMine.addEventListener("change", syncClearButton);
     let clearOpener = null;
     function openClear(opener) {
         if (typeof dialog.showModal !== "function" || dialog.open) return;
         clearOpener = opener;
         dialog.returnValue = "";
         if (deleteMine) deleteMine.checked = false;
+        syncClearButton();
         dialog.showModal();
     }
     document.addEventListener("click", (event) => {
@@ -2296,5 +2318,17 @@
                     console.warn("Relay: couldn't tidy the address: %s", String(error));
                 }
             });
-    } else if (window.matchMedia("(min-width: 600px)").matches) input.focus();
+    } else {
+        // An invalid ?message= is dropped from the address too.
+        try {
+            const url = new URL(window.location.href);
+            if (url.searchParams.has("message")) {
+                url.searchParams.delete("message");
+                window.history.replaceState(window.history.state, "", url);
+            }
+        } catch (error) {
+            console.warn("Relay: couldn't tidy the address: %s", String(error));
+        }
+        if (window.matchMedia("(min-width: 600px)").matches) input.focus();
+    }
 })();

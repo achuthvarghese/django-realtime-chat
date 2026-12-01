@@ -692,7 +692,7 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
 .msg:focus { outline: none; }
 .msg:focus-visible { outline: none; box-shadow: inset var(--focus-ring); }
 /* The message a quote jumped to: an accent tint that fades. */
-.msg--target { animation: msg-target 1600ms ease-out both; }
+.msg--target { animation: msg-target 4000ms ease-out both; }
 @keyframes msg-target {
     from { background: color-mix(in srgb, var(--accent) 22%, transparent); }
     to { background: transparent; }
@@ -1039,6 +1039,9 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
 
 /* Clear history: the "also delete mine" choice. */
 .confirm__check { display: flex; align-items: flex-start; gap: var(--space-2); font-size: var(--text-sm); color: var(--fg); cursor: pointer; }
+.confirm__hint { margin-top: calc(var(--space-1) * -1); padding-left: 24px; font-size: var(--text-xs); }
+.confirm__check input:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--surface), var(--focus-ring); }
+.btn.btn--danger.btn--danger-solid, .btn.btn--danger.btn--danger-solid:hover:not(:disabled) { background: var(--danger); color: var(--surface); border-color: var(--danger); }
 .confirm__check input { flex: none; margin-top: 3px; width: 16px; height: 16px; accent-color: var(--accent); }
 @media (pointer: coarse) {
     .confirm__check { min-height: 44px; align-items: center; }
@@ -1048,7 +1051,7 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
 /* Find a chat: the shortcut hint, and a search button where the box is hidden. */
 .chat-side__search { position: relative; }
 .chat-side__search .input { padding-right: 52px; }
-.chat-side__search-hint { position: absolute; right: calc(var(--space-1) + 8px); top: 50%; transform: translateY(-50%); pointer-events: none; color: color-mix(in srgb, var(--chrome-fg) 70%, transparent); border-color: color-mix(in srgb, var(--chrome-fg) 30%, transparent); }
+.chat-side__search-hint { position: absolute; right: calc(var(--space-1) + 8px); top: 50%; transform: translateY(-50%); pointer-events: none; color: color-mix(in srgb, var(--chrome-fg) 85%, transparent); border-color: color-mix(in srgb, var(--chrome-fg) 45%, transparent); }
 .chat-side__search-hint[hidden] { display: none; }
 .chat-side__search:has(.input:not(:placeholder-shown)) .chat-side__search-hint { display: none; }
 .chat-side__find { display: none; flex: none; }
@@ -1095,6 +1098,7 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
 .palette__title { font-weight: 600; }
 .palette__sub { color: var(--muted); font-size: var(--text-xs); }
 .palette__row[aria-selected="true"] .palette__sub { color: color-mix(in srgb, var(--fg) 78%, var(--surface)); }
+.palette__row[aria-selected="true"] .palette__aside { color: color-mix(in srgb, var(--fg) 78%, var(--surface)); }
 .palette__aside { color: var(--muted); font-size: var(--text-xs); white-space: nowrap; }
 .palette mark { background: color-mix(in srgb, var(--accent) 24%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 .palette__note { margin: 0; padding: var(--space-3); color: var(--muted); font-size: var(--text-sm); }
@@ -1104,8 +1108,11 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
     .palette { width: 100vw; max-width: 100vw; max-height: 100dvh; margin: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg); }
     .palette__box { max-height: min(100dvh, 560px); }
     .palette__foot { display: none; }
+    .palette__q { padding-top: max(var(--space-2), env(safe-area-inset-top, 0px)); }
 }
 @media (pointer: coarse) {
+    .chat-side__find { width: 44px; min-height: 44px; }
+    .palette__foot { display: none; }
     .palette__row { min-height: 44px; }
     .palette__close { min-width: 44px; min-height: 44px; }
 }

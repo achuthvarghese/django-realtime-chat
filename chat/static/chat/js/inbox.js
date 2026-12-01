@@ -53,7 +53,7 @@
 
     // An action reads "* Name text" (the server sends it that way in room
     // rows) and never gets a "You: " in front.
-    const previewText = (content, mine) => (mine && !String(content).startsWith("* ") ? "You: " : "") + truncate(content);
+    const previewText = (content, mine) => (mine ? "You: " : "") + truncate(content);
     const messagePreview = (message, mine) =>
         message.kind === "action" && !message.deleted
             ? truncate(`* ${message.name || message.user} ${message.message}`)
