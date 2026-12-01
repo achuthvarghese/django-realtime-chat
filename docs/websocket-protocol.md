@@ -469,11 +469,13 @@ until that person's message arrives.
 ### `room_updated` (to current members)
 
 ```json
-{"type": "room_updated", "room": "<room uuid>", "name": "Design crew", "member_count": 4}
+{"type": "room_updated", "room": "<room uuid>", "name": "Design crew", "color": "violet", "member_count": 4}
 ```
 
+`color` is the group's colour key, or `""` for the palette accent.
+
 Sent after any group change (members added or removed, admins changed,
-renamed). Clients update the header and sidebar and reload the Details panel
+renamed, recoloured). Clients update the header and sidebar and reload the Details panel
 if it's open.
 
 ### `message_updated` (to people who can see the message)
@@ -606,7 +608,7 @@ database change commits, and none if it rolls back.
 | Frame | Sent to | When |
 | --- | --- | --- |
 | `room_added` | People who gain a room | A direct chat or group is created with them in it, or they're added to a group |
-| `room_changed` | Members at commit time, except people just added | A group is renamed, or people are added, removed or leave |
+| `room_changed` | Members at commit time, except people just added | A group is renamed or recoloured, or people are added, removed or leave |
 | `room_removed` | People who lose a room | They're removed or leave (their other tabs), or the group is deleted |
 | `room_refresh` | Current members who can see the message | A message is edited or deleted |
 | `rooms_muted` | The person who muted or unmuted (all their tabs) | The Details "Mute notifications" toggle, or Settings "Unmute selected" |
@@ -619,7 +621,7 @@ titled with the other person's name):
   "type": "room_added",
   "room": {
     "id": "<room uuid>", "title": "Launch prep", "initials": "LP", "type": "group",
-    "member_count": 3, "last_content": "", "last_at": null, "last_is_mine": false,
+    "color": "", "member_count": 3, "last_content": "", "last_at": null, "last_is_mine": false,
     "unread": 0, "mentions": 0, "muted": false, "other_username": "",
     "member_usernames": ["arjun", "maya", "sam"]
   }
@@ -638,7 +640,8 @@ of the tab title except for its "@" count. Every room object has `muted`
 since it is the same for every member.
 
 `room_changed` is one partial room object, the same for every member, and is
-only sent for groups. It has only these keys; the page applies them and never
+only sent for groups. It has only these keys (`color` is the group's colour
+key, or `""`); the page applies them and never
 touches the preview, time or unread count from it. When the member list
 changes, the page asks for a fresh `presence_snapshot` (a `ping`).
 
@@ -647,7 +650,7 @@ changes, the page asks for a fresh `presence_snapshot` (a `ping`).
   "type": "room_changed",
   "room": {
     "id": "<room uuid>", "title": "Launch prep", "initials": "LP",
-    "member_count": 3, "member_usernames": ["arjun", "maya", "sam"]
+    "color": "", "member_count": 3, "member_usernames": ["arjun", "maya", "sam"]
   }
 }
 ```

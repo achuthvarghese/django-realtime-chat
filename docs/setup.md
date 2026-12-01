@@ -229,3 +229,7 @@ three dependencies, so install `requirements.txt` again (or rebuild the image):
 `chat/0009_message_action_kind` changes only the choices of `Message.kind`,
 which now include `action` (`/me` messages). It changes no data and doesn't
 rebuild the table on SQLite. Run it with the rest of the upgrade.
+
+`chat/0010_room_color` adds `Room.color`, blank for every room, so groups keep
+the palette accent until an admin picks a colour. It changes no data, but on
+SQLite it rebuilds the small `chat_room` table once.
