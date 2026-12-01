@@ -51,7 +51,13 @@
         return chars.length > PREVIEW_LENGTH ? chars.slice(0, PREVIEW_LENGTH - 1).join("") + "…" : chars.join("");
     }
 
-    const previewText = (content, mine) => (mine ? "You: " : "") + truncate(content);
+    // An action reads "* Name text" (the server sends it that way in room
+    // rows) and never gets a "You: " in front.
+    const previewText = (content, mine) => (mine && !String(content).startsWith("* ") ? "You: " : "") + truncate(content);
+    const messagePreview = (message, mine) =>
+        message.kind === "action" && !message.deleted
+            ? truncate(`* ${message.name || message.user} ${message.message}`)
+            : previewText(message.message, mine);
 
     // When the row last changed, from its <time datetime>.
     function lastAt(link) {
@@ -290,7 +296,9 @@
     function applyActivity(link, room, startedAt) {
         if (startedAt !== null && (touchedAt.get(room.id) ?? -1) > startedAt) return false;
         link.querySelector(".room-link__preview").textContent = room.last_content
-            ? previewText(room.last_content, room.last_is_mine)
+            ? room.last_kind === "action"
+                ? truncate(`* ${room.last_name || ""} ${room.last_content}`.replace("*  ", "* "))
+                : previewText(room.last_content, room.last_is_mine)
             : "No messages yet";
         setTime(link.querySelector(".room-link__time"), room.last_at);
         if (room.id !== openRoom) {
@@ -366,7 +374,7 @@
         const link = findLink(roomId);
         if (!link) return false;
         touch(roomId);
-        link.querySelector(".room-link__preview").textContent = previewText(message.message, message.user === me);
+        link.querySelector(".room-link__preview").textContent = messagePreview(message, message.user === me);
         if (moveToTop) {
             setTime(link.querySelector(".room-link__time"), message.created_at);
             list.prepend(link.parentElement);
