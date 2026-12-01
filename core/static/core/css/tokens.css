@@ -129,12 +129,12 @@
 /* Group colours (P11b): 8 presets an admin picks for a group's avatar
  * (chat.Room.Colors). Deep tones with white initials on light surfaces, soft
  * tones with dark initials on dark ones; initials are at least 4.5:1 in
- * every palette and mode (deep 4.9-6.3:1, soft 7.1-10.4:1). The chrome
+ * every palette and mode (deep 4.8-6.3:1, soft 7.1-10.4:1). The chrome
  * (sidebar) is dark in every palette but light Paper, so it takes the soft
  * set there. Keys in sync with chat/models.py. */
 
 :root {
-    --gc-coral: #c2410c; --gc-amber: #a16207; --gc-lime: #4d7c0f; --gc-teal: #0f766e; --gc-sky: #0369a1; --gc-indigo: #4f46e5; --gc-violet: #7c3aed; --gc-rose: #be185d; --on-gc: #ffffff;
+    --gc-coral: #dc2626; --gc-amber: #b45309; --gc-lime: #4d7c0f; --gc-teal: #0f766e; --gc-sky: #0369a1; --gc-indigo: #4f46e5; --gc-violet: #7c3aed; --gc-rose: #be185d; --on-gc: #ffffff;
 }
 :root[data-mode="dark"], .on-chrome {
     --gc-coral: #ff7f5c; --gc-amber: #f5b83d; --gc-lime: #9bd84f; --gc-teal: #2ec4b6; --gc-sky: #5ab8f2; --gc-indigo: #959cff; --gc-violet: #bf94f7; --gc-rose: #f585b4; --on-gc: #16181d;
@@ -145,11 +145,11 @@
     }
 }
 :root[data-palette="paper"][data-mode="light"] .on-chrome {
-    --gc-coral: #c2410c; --gc-amber: #a16207; --gc-lime: #4d7c0f; --gc-teal: #0f766e; --gc-sky: #0369a1; --gc-indigo: #4f46e5; --gc-violet: #7c3aed; --gc-rose: #be185d; --on-gc: #ffffff;
+    --gc-coral: #dc2626; --gc-amber: #b45309; --gc-lime: #4d7c0f; --gc-teal: #0f766e; --gc-sky: #0369a1; --gc-indigo: #4f46e5; --gc-violet: #7c3aed; --gc-rose: #be185d; --on-gc: #ffffff;
 }
 @media (prefers-color-scheme: light) {
     :root[data-palette="paper"][data-mode="system"] .on-chrome {
-        --gc-coral: #c2410c; --gc-amber: #a16207; --gc-lime: #4d7c0f; --gc-teal: #0f766e; --gc-sky: #0369a1; --gc-indigo: #4f46e5; --gc-violet: #7c3aed; --gc-rose: #be185d; --on-gc: #ffffff;
+        --gc-coral: #dc2626; --gc-amber: #b45309; --gc-lime: #4d7c0f; --gc-teal: #0f766e; --gc-sky: #0369a1; --gc-indigo: #4f46e5; --gc-violet: #7c3aed; --gc-rose: #be185d; --on-gc: #ffffff;
     }
 }
 

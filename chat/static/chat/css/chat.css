@@ -153,6 +153,7 @@
 .shortcuts::backdrop { background: rgb(0 0 0 / 0.45); }
 .shortcuts__head { display: flex; align-items: center; justify-content: space-between; padding: var(--space-3) var(--space-3) var(--space-3) var(--space-5); border-bottom: 1px solid var(--line); }
 .shortcuts__head h2 { font-size: var(--text-lg); }
+.shortcuts__head .btn { font-size: var(--text-lg); }
 .shortcuts__body { overflow-y: auto; padding: var(--space-2) var(--space-5) var(--space-5); }
 .shortcuts__group + .shortcuts__group { margin-top: var(--space-4); }
 .shortcuts__group .section-label { margin: var(--space-3) 0 var(--space-1); }
@@ -305,7 +306,14 @@
 .color-pick__option:has(.color-pick__input:checked) { box-shadow: 0 0 0 2px var(--fg); }
 .color-pick__option:has(.color-pick__input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 .details__colors noscript .btn { margin-top: var(--space-2); }
-@media (pointer: coarse) { .color-pick__option { width: 44px; height: 44px; } }
+@media (pointer: coarse) {
+    .color-pick__option { width: 44px; height: 44px; }
+    .shortcuts__head .btn, .account-menu__item { min-height: 44px; min-width: 44px; }
+}
+.color-pick__name { text-transform: none; letter-spacing: 0; font-weight: 600; }
+/* Default is the palette accent, which can look like a preset (Plum's pink
+   vs Rose): a dashed ring sets it apart. */
+.color-pick__option[data-color-option=""] .color-pick__dot { outline: 1px dashed var(--muted); outline-offset: 2px; }
 .details__foot { margin-top: auto; display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-4); }
 
 .members { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }

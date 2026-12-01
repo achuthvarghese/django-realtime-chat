@@ -43,11 +43,15 @@
         button.addEventListener("click", () => open(button));
     }
 
-    // "?" anywhere but in a text field (where it types a "?").
+    // "?" anywhere but in a text field (where it types a "?"); radios,
+    // checkboxes and buttons don't type, so it works there too.
     const typing = (node) =>
-        !!node && (node.isContentEditable || node.matches?.("input, textarea, select") || !!node.closest?.("[contenteditable='true']"));
+        !!node &&
+        (node.isContentEditable ||
+            !!node.matches?.("textarea, select, input:not([type=radio]):not([type=checkbox]):not([type=button]):not([type=submit]):not([type=reset]):not([type=range]):not([type=color])") ||
+            !!node.closest?.("[contenteditable='true']"));
     document.addEventListener("keydown", (event) => {
-        if (event.key !== "?" || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+        if (event.key !== "?" || event.repeat || event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
         if (event.defaultPrevented || typing(event.target)) return;
         event.preventDefault();
         if (dialog.open) dialog.close();

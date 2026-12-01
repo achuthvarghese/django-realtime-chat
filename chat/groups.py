@@ -219,6 +219,7 @@ def set_color(room, actor, color):
     color = (color or "").strip()
     if color and color not in Room.Colors.values:
         raise GroupError("bad_color")
+    room.refresh_from_db(fields=["color"])  # another admin may have just changed it
     if color == room.color:
         return
     room.color = color

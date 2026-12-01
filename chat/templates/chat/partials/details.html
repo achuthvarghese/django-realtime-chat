@@ -29,7 +29,7 @@
         <form method="post" action="{% url 'chat:group_action' room.id 'color' %}" class="details__colors" data-group-action data-color-form>
             {% csrf_token %}
             <fieldset class="color-pick">
-                <legend class="section-label color-pick__legend">Colour</legend>
+                <legend class="section-label color-pick__legend">Colour <span class="color-pick__name">· <span data-color-name>{% if room.color %}{{ room.get_color_display }}{% else %}Default{% endif %}</span></span></legend>
                 <label class="color-pick__option" data-color-option="" title="Default">
                     <input class="color-pick__input" type="radio" name="color" value=""{% if not room.color %} checked{% endif %}>
                     <span class="color-pick__dot avatar" aria-hidden="true">{{ summary.initials }}</span>
