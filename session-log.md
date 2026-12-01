@@ -54,6 +54,7 @@
 | #29 | dev-release-v1 | CHANGELOG: v1.0.0 release notes |
 | #30 | dev-recovery-codes | Phase 12a: recovery codes |
 | #31 | dev-test-hang-fix | Close leftover test sockets, test/job timeouts, release updates existing GitHub Release; v1.1.0 notes |
+| #32 | dev-authenticator-2fa | Phase 12b: authenticator app (optional TOTP 2FA) |
 
 ## Key decisions
 
@@ -124,6 +125,19 @@
   limit now **5/h** (user chose recommended). Builders ran as sub agents
   (no create_session available). Details in `phases/recovery-codes/`.
 
+- **Phase 12b (authenticator app):** plan `plans/next-phases-plan-v1.1.md`
+  (all recommended answers, D1–D8). Optional for everyone incl. admins; no
+  "remember device"; turning on makes recovery codes if none. `TOTPDevice` +
+  0005, Fernet secret under `DJANGO_TOTP_KEY` (comma list for rotation,
+  SECRET_KEY fallback), atomic step claim, ±1 drift; two-step sign-in
+  (pending marker 5 min, tied to password hash), admin login redirects to
+  site sign-in; scope "2fa" 5/user + 20/IP per 15 min. **Security change:**
+  /account/recover/ takes recovery codes only (TOTP alone was a one-factor
+  takeover). Sockets of a signed-out session accept then close 4401 (before:
+  refused handshake = endless 1006); inbox also goes to sign-in on 4401.
+  `reset_password --remove-2fa`, admin action. Demo: lee has 2FA. Builders
+  ran as sub agents in worktrees. Details in `phases/authenticator-2fa/`.
+
 ## Roadmap
 
 Decided after P10d (29 Nov 2026):
@@ -134,8 +148,8 @@ Decided after P10d (29 Nov 2026):
    (recommended over a production branch); hardening (rate limits on login,
    sign-up and messages; Redis timeout bug; SQLite backups; static files;
    logging; health check with version; browser tests in CI); then deploy.
-2. **Password reset**: P12a recovery codes MERGED (#30). Next: **P12b
-   authenticator app** (optional TOTP 2FA at sign-in incl. admin, pyotp +
+2. **Password reset**: P12a recovery codes MERGED (#30). P12b MERGED (#32).
+   Was: **P12b authenticator app** (optional TOTP 2FA at sign-in incl. admin, pyotp +
    segno inline-SVG QR, TOTP code also accepted on /account/recover/;
    needs database-designer; builders backend, frontend, devops).
 3. P10e command palette (⌘K, search, `/clear` `/invite` `/leave` `/me`).
@@ -147,13 +161,18 @@ Decided after P10d (29 Nov 2026):
    they're available", C3 whispers (visible to chosen members, using
    `visible_for`), C4 privacy (optional read receipts, Settings → Privacy),
    C5 guest drop-in rooms (link, random name, expiry).
-- Open decision: editing/deleting your own messages after clearing history
-  (user: decide later).
+- Decided (D5, 30 Nov): clear dialog warns your messages stay for others,
+  with a checkbox "Also delete my messages for everyone" — build in P10e.
+  Other P10e decisions: message search over all current rooms (visible only),
+  `/me` as a new "action" message kind; P11b: admins pick from 8 group colours.
 - Deferred from 10d: bulk rate-limit calls and piggybacking notify on
   `inbox.message` (49-mention case), `room_summaries_for_users` ~670 ms with
   50 people, notify_inboxes one send per member, closing notifications for
   deletes in rooms not open in that tab, plain preview contrast in Paper
   light (4.15:1).
+- Deferred from 12b: revoke_sessions full scan, scheduled cleanup of
+  unconfirmed setups, clearing 2fa counters on success, friendly page for a
+  second verify tab (CSRF page), fresh docs/images screenshots.
 - Deferred from 12a: extra inbox reconnect round (1006) on 4001,
   revoke_sessions scans all unexpired sessions, recover throttle race
   (harmless), ResourceWarning unclosed sqlite in threaded tests.
