@@ -32,7 +32,7 @@
                    {% if r.other_username %}data-username="{{ r.other_username }}"{% endif %} data-unread="{{ r.unread }}" data-mentions="{{ r.mentions|default:0 }}" data-muted="{% if r.muted %}true{% else %}false{% endif %}"
                    title="{{ r.title }}" {% if room and r.id == room_summary.id %}aria-current="page"{% endif %}>
                     <span class="room-link__avatar-wrap">
-                        <span class="avatar room-link__avatar{% if r.type == 'group' %} room-link__avatar--group{% endif %}" aria-hidden="true">{{ r.initials }}</span>
+                        <span class="avatar room-link__avatar{% if r.type == 'group' %} room-link__avatar--group{% endif %}"{% if r.color %} data-color="{{ r.color }}"{% endif %} aria-hidden="true">{{ r.initials }}</span>
                         {% if r.other_username %}<span class="presence-dot" aria-hidden="true"></span>{% endif %}
                     </span>
                     <span class="room-link__text">
@@ -71,6 +71,7 @@
                         <span class="muted">@{{ me.username }}</span>
                     </div>
                     <a class="account-menu__item" href="{% url 'account:settings' %}">{% include "core/partials/icon_gear.html" %}Settings</a>
+                    <button class="account-menu__item" type="button" data-shortcuts-open aria-haspopup="dialog"><span aria-hidden="true" class="account-menu__glyph">⌨</span>Keyboard shortcuts<kbd class="kbd account-menu__kbd" aria-hidden="true">?</kbd></button>
                     <form action="{% url 'account:logout' %}" method="post">
                         {% csrf_token %}
                         <button class="account-menu__item account-menu__item--danger" type="submit"><span aria-hidden="true" class="account-menu__glyph">↪</span>Sign out</button>
@@ -85,7 +86,7 @@
         {% if room %}
         <header class="chat-head" data-room-type="{{ room_summary.type }}">
             <a class="chat-head__back btn btn--ghost btn--icon" href="{% url 'chat:chat' %}" aria-label="Back to chats">←</a>
-            <span class="avatar avatar--lg{% if room_summary.type == 'group' %} room-link__avatar--group{% endif %}">{{ room_summary.initials }}</span>
+            <span class="avatar avatar--lg{% if room_summary.type == 'group' %} room-link__avatar--group{% endif %}"{% if room_summary.color %} data-color="{{ room_summary.color }}"{% endif %}>{{ room_summary.initials }}</span>
             <div class="chat-head__text">
                 <h1 class="chat-head__title"{% if room_summary.other_username %} data-private="1"{% endif %}>{{ room_summary.title }}</h1>
                 <p class="chat-head__meta">
@@ -224,8 +225,47 @@
             <ul class="palette__list" id="palette-list" role="listbox" aria-label="Results"></ul>
             <p class="palette__note" id="palette-note" hidden></p>
         </div>
-        <p class="palette__foot" aria-hidden="true"><span>&#8593;&#8595; move</span><span>&#8629; open</span><span>/ in composer for commands</span></p>
+        <p class="palette__foot" aria-hidden="true"><span>&#8593;&#8595; move</span><span>&#8629; open</span><span>/ in composer for commands</span><span>? shortcuts</span></p>
         <p class="visually-hidden" id="palette-status" role="status" aria-live="polite"></p>
+    </div>
+</dialog>
+
+{# Keyboard shortcuts sheet (shortcuts.js): "?" or the account menu opens it.
+   Keys marked data-mod read ⌘ on Apple devices and Ctrl elsewhere. #}
+<dialog class="shortcuts" id="shortcuts" aria-labelledby="shortcuts-title">
+    <div class="shortcuts__head">
+        <h2 id="shortcuts-title">Keyboard shortcuts</h2>
+        <form method="dialog"><button class="btn btn--ghost btn--icon btn--sm" aria-label="Close">×</button></form>
+    </div>
+    <div class="shortcuts__body">
+        <section class="shortcuts__group" aria-labelledby="shortcuts-general">
+            <h3 class="section-label" id="shortcuts-general">General</h3>
+            <dl class="shortcuts__list">
+                <div class="shortcuts__row"><dt>Search chats, people and messages</dt><dd><kbd class="kbd" data-mod>Ctrl</kbd> <kbd class="kbd">K</kbd></dd></div>
+                <div class="shortcuts__row"><dt>Show this sheet</dt><dd><kbd class="kbd">?</kbd></dd></div>
+                <div class="shortcuts__row"><dt>Close a menu, dialog or panel</dt><dd><kbd class="kbd">Esc</kbd></dd></div>
+            </dl>
+        </section>
+        <section class="shortcuts__group" aria-labelledby="shortcuts-composer">
+            <h3 class="section-label" id="shortcuts-composer">Writing</h3>
+            <dl class="shortcuts__list">
+                <div class="shortcuts__row"><dt>Send</dt><dd><kbd class="kbd">Enter</kbd></dd></div>
+                <div class="shortcuts__row"><dt>New line</dt><dd><kbd class="kbd">Shift</kbd> <kbd class="kbd">Enter</kbd></dd></div>
+                <div class="shortcuts__row"><dt>Edit your last message (empty box)</dt><dd><kbd class="kbd" aria-label="Up arrow">↑</kbd></dd></div>
+                <div class="shortcuts__row"><dt>Mention someone</dt><dd><kbd class="kbd">@</kbd></dd></div>
+                <div class="shortcuts__row"><dt>Commands (at the start)</dt><dd><kbd class="kbd">/</kbd></dd></div>
+                <div class="shortcuts__row"><dt>Cancel a reply</dt><dd><kbd class="kbd">Esc</kbd></dd></div>
+            </dl>
+        </section>
+        <section class="shortcuts__group" aria-labelledby="shortcuts-messages">
+            <h3 class="section-label" id="shortcuts-messages">Messages</h3>
+            <dl class="shortcuts__list">
+                <div class="shortcuts__row"><dt>Previous or next message</dt><dd><kbd class="kbd" aria-label="Up arrow">↑</kbd> <kbd class="kbd" aria-label="Down arrow">↓</kbd></dd></div>
+                <div class="shortcuts__row"><dt>First or last loaded message</dt><dd><kbd class="kbd">Home</kbd> <kbd class="kbd">End</kbd></dd></div>
+                <div class="shortcuts__row"><dt>Move between actions or reactions</dt><dd><kbd class="kbd" aria-label="Left arrow">←</kbd> <kbd class="kbd" aria-label="Right arrow">→</kbd></dd></div>
+                <div class="shortcuts__row"><dt>Save or cancel an edit</dt><dd><kbd class="kbd">Enter</kbd> <kbd class="kbd">Esc</kbd></dd></div>
+            </dl>
+        </section>
     </div>
 </dialog>
 
@@ -278,4 +318,5 @@
 <script src="{% static 'chat/js/new-chat.js' %}" defer></script>
 <script src="{% static 'chat/js/chat.js' %}" defer></script>
 <script src="{% static 'chat/js/palette.js' %}" defer></script>
+<script src="{% static 'chat/js/shortcuts.js' %}" defer></script>
 {% endblock %}

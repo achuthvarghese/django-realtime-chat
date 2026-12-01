@@ -27,6 +27,9 @@ USERS = [
     ("noah", "Noah", "Kim", False, None),
 ]
 
+# Group avatar colours (P11b); groups not listed keep the palette accent.
+COLORS = {"design": "violet", "ops": "teal"}
+
 # Rooms: key, name, type, members. For groups the first member is the
 # creator (and first admin); members join in the order listed.
 ROOMS = [

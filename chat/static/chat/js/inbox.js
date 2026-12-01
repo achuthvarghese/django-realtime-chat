@@ -266,6 +266,15 @@
         return item;
     }
 
+    // A group's avatar colour ("" = the palette accent). Keys come from the
+    // server's fixed list; anything else is ignored.
+    const COLORS = new Set(["coral", "amber", "lime", "teal", "sky", "indigo", "violet", "rose"]);
+    function setColor(avatar, color) {
+        if (!avatar) return;
+        if (COLORS.has(color)) avatar.dataset.color = color;
+        else delete avatar.dataset.color;
+    }
+
     // Only the keys present are applied: room_changed frames are partial.
     // `startedAt` is the sequence number when a fetch began (null for a live
     // frame): a fetch older than the latest rooms_muted keeps its mute state.
@@ -279,6 +288,7 @@
         if (typeof room.initials === "string") {
             link.querySelector(".room-link__avatar").textContent = room.initials;
         }
+        if (typeof room.color === "string") setColor(link.querySelector(".room-link__avatar"), room.color);
         const muteIsNewer = startedAt === null || (mutedAt.get(room.id) ?? -1) <= startedAt;
         if (typeof room.muted === "boolean" && muteIsNewer && room.muted !== isMuted(link)) setMuted(link, room.muted, { retitle: false });
         if (room.id === openRoom && Array.isArray(room.member_usernames)) {
@@ -658,11 +668,11 @@
         const { room, message, moveToTop } = event.detail;
         showMessage(room, message, { moveToTop });
     });
-    // chat.js: the open room was renamed (room socket).
+    // chat.js: the open room was renamed or recoloured (room socket).
     document.addEventListener("relay:room-updated", (event) => {
         const link = openRoom && findLink(openRoom);
         if (link && event.detail.name && !link.dataset.username) {
-            applyIdentity(link, { id: openRoom, title: event.detail.name, initials: event.detail.initials });
+            applyIdentity(link, { id: openRoom, title: event.detail.name, initials: event.detail.initials, color: event.detail.color });
             listChanged();
         }
     });

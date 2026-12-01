@@ -127,6 +127,7 @@ class Command(BaseCommand):
                 name=name or "-".join(sorted(members)),
                 type=kind,
                 created_by=users[members[0]] if is_group else None,
+                color=data.COLORS.get(key, ""),
             )
             admins = {members[0], *data.ADMINS.get(key, [])} if is_group else set()
             for order, username in enumerate(members):

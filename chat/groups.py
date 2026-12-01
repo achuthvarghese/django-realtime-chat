@@ -3,7 +3,7 @@
 | Action                         | Who                |
 | ------------------------------ | ------------------ |
 | Add people                     | Any member         |
-| Rename, remove members, delete | Admins             |
+| Rename, colour, remove, delete | Admins             |
 | Make or remove admins          | Admins             |
 | Leave                          | Any member         |
 
@@ -42,6 +42,7 @@ GROUP_ERROR_MESSAGES = {
     "target_not_member": "That person isn't in this group.",
     "name_missing": "Give the group a name.",
     "name_too_long": f"Group names can be at most {MAX_GROUP_NAME} characters.",
+    "bad_color": "Pick one of the colours shown.",
     "last_admin": "A group needs at least one admin. Make someone else an admin first.",
 }
 UNKNOWN_ERROR_MESSAGE = "That change couldn't be made."
@@ -123,6 +124,7 @@ def announce_room_changed(room):
             "type": "room_updated",
             "room": str(room.id),
             "name": room.name,
+            "color": room.color,
             "member_count": len(member_pks),
         },
         visible_to=member_pks,
@@ -204,6 +206,23 @@ def rename(room, actor, name):
     room.name = name
     room.save(update_fields=["name"])
     system_message(room, actor, f'{display_name(actor)} renamed the group to "{name}"')
+    announce_room_changed(room)
+    live_rooms.room_changed(room)
+
+
+@transaction.atomic
+def set_color(room, actor, color):
+    """Change the group's avatar colour. Cosmetic: no system message, only
+    the live updates."""
+    require_group(room)
+    require_admin(room, actor)
+    color = (color or "").strip()
+    if color and color not in Room.Colors.values:
+        raise GroupError("bad_color")
+    if color == room.color:
+        return
+    room.color = color
+    room.save(update_fields=["color"])
     announce_room_changed(room)
     live_rooms.room_changed(room)
 

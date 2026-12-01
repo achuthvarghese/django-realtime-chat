@@ -81,9 +81,10 @@
         return out;
     }
 
-    function avatar(initials, group) {
+    function avatar(initials, group, color = "") {
         const span = document.createElement("span");
         span.className = "avatar palette__avatar" + (group ? " room-link__avatar--group" : "");
+        if (color) span.dataset.color = color;
         span.setAttribute("aria-hidden", "true");
         span.textContent = initials || "?";
         return span;
@@ -117,13 +118,14 @@
             if (needle && !(link.dataset.title || title.toLowerCase()).includes(needle)) continue;
             const group = link.dataset.roomType === "group";
             const initials = link.querySelector(".room-link__avatar")?.textContent.trim() || "?";
+            const color = link.querySelector(".room-link__avatar")?.dataset.color || "";
             rows.push({
                 key: `chat:${link.dataset.roomId}`,
                 username: link.dataset.username || "",
                 label: title,
                 build(el) {
                     const sub = group ? "Group" : link.dataset.username ? `@${link.dataset.username}` : "Direct chat";
-                    el.append(avatar(initials, group), ...rowBody(highlight(title, query), sub, ""));
+                    el.append(avatar(initials, group, color), ...rowBody(highlight(title, query), sub, ""));
                 },
                 run: () => window.location.assign(link.href),
             });

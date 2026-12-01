@@ -19,7 +19,14 @@
         try {
             const response = await fetch(panel.dataset.detailsUrl, { credentials: "same-origin" });
             if (!response.ok) throw new Error(String(response.status));
+            // A colour option with focus keeps it across the reload (arrow
+            // keys move through the colours, each one saved and reloaded).
+            const focusedColor = document.activeElement?.matches?.(".color-pick__input") ? document.activeElement.value : null;
             panel.innerHTML = await response.text(); // trusted, escaped server template
+            if (focusedColor !== null) {
+                const option = [...panel.querySelectorAll(".color-pick__input")].find((input) => input.value === focusedColor);
+                option?.focus({ preventScroll: true });
+            }
             wireAddPeople();
             document.dispatchEvent(new CustomEvent("relay:details-loaded"));
         } catch (error) {
@@ -133,6 +140,18 @@
             if (button) button.disabled = false;
             notify("That didn't work. Check your connection and try again.");
         }
+    });
+
+    // Group colour: picking one saves it straight away. Arrow keys move
+    // through the options, so wait a moment and save only where they stop.
+    let colorTimer = null;
+    panel.addEventListener("change", (event) => {
+        if (!event.target.matches(".color-pick__input")) return;
+        const form = event.target.form;
+        clearTimeout(colorTimer);
+        colorTimer = setTimeout(() => {
+            if (form.isConnected) form.requestSubmit();
+        }, 350);
     });
 
     // Slash commands from the composer (chat.js): /leave and /invite @name

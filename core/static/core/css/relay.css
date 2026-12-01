@@ -258,6 +258,17 @@ img, svg { max-width: 100%; }
 .avatar--muted { background: var(--chrome-raised); color: var(--chrome-strong); }
 .avatar--lg { width: 32px; height: 32px; border-radius: 9px; font-size: 12px; }
 
+/* Group colours: data-color on a group avatar (tokens in tokens.css). */
+[data-color="coral"] { --gc: var(--gc-coral); }
+[data-color="amber"] { --gc: var(--gc-amber); }
+[data-color="lime"] { --gc: var(--gc-lime); }
+[data-color="teal"] { --gc: var(--gc-teal); }
+[data-color="sky"] { --gc: var(--gc-sky); }
+[data-color="indigo"] { --gc: var(--gc-indigo); }
+[data-color="violet"] { --gc: var(--gc-violet); }
+[data-color="rose"] { --gc: var(--gc-rose); }
+.avatar[data-color] { background: var(--gc); color: var(--on-gc); }
+
 /* Segmented control */
 
 .segmented {

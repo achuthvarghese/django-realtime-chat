@@ -1514,6 +1514,7 @@ class TestRoomChangedFrame:
         room = events[0]["room"]
         assert set(room) == {
             "id",
+            "color",
             "title",
             "initials",
             "member_count",
@@ -2157,6 +2158,7 @@ class TestRoomChangedOnMembership:
         room = changed[0][1]
         assert set(room) == {
             "id",
+            "color",
             "title",
             "initials",
             "member_count",
