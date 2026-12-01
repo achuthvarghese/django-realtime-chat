@@ -129,7 +129,7 @@ To reply to a message, add its id as `reply_to`:
 must be a string holding the UUID of a message that is:
 
 - in the same room,
-- a text message (not a group event),
+- a text or `/me` message (not a group event),
 - not deleted, and
 - visible to you (not hidden by your **Clear history**, not sent before you
   joined).
@@ -148,6 +148,31 @@ removed from the database while the reply is being saved.
 `@username` in the text mentions a current member (see
 [Mentions](#mentions-and-the-mentions-list)). Nothing in the frame marks a
 mention: the server finds them in `message`.
+
+`kind` is optional. It is `"text"` (the same as no key) or `"action"`, for a
+`/me` line:
+
+```json
+{"type": "save_message", "message": "is heading to the war room", "kind": "action"}
+```
+
+The server stores `message` as sent. The page strips the `/me ` prefix before
+it sends, so the stored text has no prefix. An action shows as `* <name> <message>`.
+An action can't be a reply: with `reply_to` set to anything but `null`, it is
+refused with this error, and nothing is saved:
+
+```json
+{"type": "error", "code": 400, "message": "/me can't be a reply", "ts": "…", "for": "save_message"}
+```
+
+Any other `kind` is refused, and nothing is saved:
+
+```json
+{"type": "error", "code": 400, "message": "Invalid message kind", "ts": "…", "for": "save_message"}
+```
+
+The kind is checked before the text, so an invalid kind wins over an empty
+message.
 
 ### `edit_message`
 
@@ -207,7 +232,7 @@ message.
 The message must be:
 
 - in this room,
-- a text message (not a group event),
+- a text or `/me` message (not a group event),
 - not deleted, and
 - visible to you (not hidden by your **Clear history**, not sent before you
   joined).
@@ -252,11 +277,31 @@ socket.
 
 ```json
 {"type": "clear_room"}
+{"type": "clear_room", "delete_mine": true}
 ```
 
 Hides every message currently in the room for the requesting user only. Other
-members keep their history. Your mentions in those messages are removed too,
-so they no longer count towards your "@" badge.
+members keep their history. Your mentions in those messages stay in the
+database, but they stop counting towards your "@" badge, because the messages
+are hidden from you.
+
+`delete_mine` is optional and defaults to `false`. When it is `true`, the
+server also deletes, for everyone, every message you wrote in the room that
+isn't deleted yet, text and `/me` messages alike. That includes messages you
+had already cleared from your view. Their reactions and mention rows are
+removed. A `delete_mine` that isn't a boolean is refused, and nothing is
+cleared:
+
+```json
+{"type": "error", "code": 400, "message": "Invalid value", "ts": "…", "for": "clear_room"}
+```
+
+The clear is one transaction. After it commits, the people who could see the
+deleted messages get a [`messages_deleted`](#messages_deleted-to-people-who-could-see-the-messages)
+frame, and their room lists refresh. If nobody can see the deleted messages,
+no frame is sent.
+
+Each clear counts as a write frame against the [write limit](#rate-limits).
 
 ## Server to client
 
@@ -275,7 +320,9 @@ to the client.
 | `reactions_updated` | Current members who can still see the message (the same people as `message_updated`). For a `react` frame that changed nothing, only the socket that sent it |
 | `room_updated` | Current members |
 | `typing` | Every socket in the room |
-| `clear_room`, `error` | The requesting socket only |
+| `clear_room` | Every socket the requesting user has in the room (all their tabs); nobody else |
+| `messages_deleted` | Each person who could see one of the deleted messages, with only the ids they could see |
+| `error` | The requesting socket only |
 
 Group changes (`chat/groups.py`) send their room events only after the
 database change commits, in the order they were queued, and never if it rolls
@@ -302,9 +349,11 @@ sends `room_updated`. A failed send is logged and skipped.
 }
 ```
 
-`kind` is `text` for messages people write, or `system` for group events
-("Maya added Lee"), where `message` is the event text and `user` is who did
-it. System messages can't be edited or deleted and never count as unread.
+`kind` is `text` for messages people write, `action` for a `/me` line, or
+`system` for group events ("Maya added Lee"), where `message` is the event
+text and `user` is who did it. An `action` message shows as `* <name> <message>`
+and works like a text message everywhere, except that it can't be a reply.
+System messages can't be edited or deleted and never count as unread.
 
 `user` is the username; `name` is the full name, or the username when no name
 is set; `initials` is derived from `name`. The chat page renders its initial
@@ -440,11 +489,28 @@ You can only edit or delete your own messages that you can still see. After
 you clear your history, your older messages can't be edited or deleted by
 you (the server answers `403`).
 
-### `clear_room` (to the requesting socket only)
+### `clear_room` (to all of the requesting user's sockets in the room)
 
 ```json
 {"type": "clear_room", "cleared": true, "for": "maya"}
 ```
+
+Every tab the user has open on this room gets it, so each one clears its
+history. Other members get nothing.
+
+### `messages_deleted` (to people who could see the messages)
+
+```json
+{"type": "messages_deleted", "ids": ["8f5c…", "3b1d…"]}
+```
+
+Sent after a `clear_room` with `delete_mine` deletes messages. Each socket
+gets only the ids of the deleted messages its user could see, so a person who
+joined later or cleared the message doesn't learn of it. A frame holds up to
+500 ids; a longer list comes in several frames. The page marks each message
+"Message deleted" and updates any quote of it. Each person's inbox sockets also
+get a [`room_refresh`](#inbox-socket) for the room, since the preview may have
+changed.
 
 ### `error` (to the requesting socket only)
 
@@ -453,10 +519,12 @@ you (the server answers `403`).
 ```
 
 Sent for invalid JSON, a non-object payload, an unknown `type`, an empty or
-over-long message, a refused reply, editing or deleting a message you can't
-change, a refused, rate-limited or failed reaction (`400`, `429`, `503`), a
-write frame over the [write limit](#rate-limits) (`429` "Slow down"), and when
-a connection is refused (`403`, `404`).
+over-long message, an unknown `kind` or a `/me` that is a reply (`400`), a
+`delete_mine` that isn't a boolean (`400`), a refused reply, editing or
+deleting a message you can't change, a refused, rate-limited or failed
+reaction (`400`, `429`, `503`), a write frame over the
+[write limit](#rate-limits) (`429` "Slow down"), and when a connection is
+refused (`403`, `404`).
 
 `for` is the `type` of the client frame the error answers (`save_message`,
 `edit_message`, `delete_message`, `react`, …), so the page can tell which
