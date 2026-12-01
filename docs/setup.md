@@ -225,3 +225,7 @@ nobody has the second sign-in step until they turn it on. This release adds
 three dependencies, so install `requirements.txt` again (or rebuild the image):
 `pyotp`, `segno` and `cryptography`. Set `DJANGO_TOTP_KEY` before you rotate
 `DJANGO_SECRET_KEY`, the same way as the recovery code key.
+
+`chat/0009_message_action_kind` changes only the choices of `Message.kind`,
+which now include `action` (`/me` messages). It changes no data and doesn't
+rebuild the table on SQLite. Run it with the rest of the upgrade.
