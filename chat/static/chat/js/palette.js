@@ -21,7 +21,7 @@
     const CHATS_SHOWN = 6;
     const PEOPLE_SHOWN = 5;
 
-    const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+    const timeFormat = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
     const dayFormat = new Intl.DateTimeFormat(undefined, { weekday: "short" });
     const dateFormat = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" });
     function shortWhen(iso) {
@@ -55,6 +55,7 @@
     let busy = false;
 
     // Text nodes and <mark> around each match of `query`, never HTML.
+    let patternFor = { needle: null, pattern: null };
     function highlight(text, query) {
         const out = document.createDocumentFragment();
         const needle = query.trim();
@@ -62,7 +63,11 @@
             out.append(document.createTextNode(text));
             return out;
         }
-        const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+        // One RegExp per query, not per row.
+        if (patternFor.needle !== needle) {
+            patternFor = { needle, pattern: new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi") };
+        }
+        const pattern = patternFor.pattern;
         let at = 0;
         for (const match of text.matchAll(pattern)) {
             if (!match[0]) continue;
@@ -114,6 +119,7 @@
             const initials = link.querySelector(".room-link__avatar")?.textContent.trim() || "?";
             rows.push({
                 key: `chat:${link.dataset.roomId}`,
+                username: link.dataset.username || "",
                 label: title,
                 build(el) {
                     const sub = group ? "Group" : link.dataset.username ? `@${link.dataset.username}` : "Direct chat";
@@ -128,7 +134,9 @@
 
     function personRows(query, found) {
         const rows = [];
-        for (const person of found.slice(0, PEOPLE_SHOWN)) {
+        // Someone whose chat is already listed under Chats isn't listed twice.
+        const inChats = new Set(chats.map((c) => c.username).filter(Boolean));
+        for (const person of found.filter((p) => !inChats.has(p.username)).slice(0, PEOPLE_SHOWN)) {
             rows.push({
                 key: `person:${person.username}`,
                 label: person.name,
@@ -217,7 +225,7 @@
         setActive(index, { scroll: false });
 
         let text = problem;
-        if (!text && !options.length) text = query.trim() ? "No matches." : "No chats yet.";
+        if (!text && !options.length) text = query.trim() ? `No matches for \u201c${query.trim()}\u201d. Try a name or a word from the message.` : "No chats yet.";
         note.textContent = text;
         note.hidden = !text;
     }
@@ -363,6 +371,8 @@
             if (options.length) setActive(active + (event.key === "ArrowDown" ? 1 : -1));
         } else if (event.key === "Enter") {
             event.preventDefault();
+            // Results still on their way: wait rather than open whatever is listed now.
+            if (busy) return;
             if (options[active]) choose(options[active].row);
         }
     });
