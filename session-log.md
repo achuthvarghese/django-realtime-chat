@@ -59,6 +59,8 @@
 | #31 | dev-test-hang-fix | Close leftover test sockets, test/job timeouts, release updates existing GitHub Release; v1.1.0 notes |
 | #32 | dev-authenticator-2fa | Phase 12b: authenticator app (optional TOTP 2FA) |
 | #34 | claude/project-thread-qijl22 | Branching: work goes into `dev` by PR; releases take `dev` into `master` and tag it (first PR into `dev`) |
+| #33 | dev-release-v1.2 | CHANGELOG: v1.2.0 release notes |
+| #35 | dev-command-palette | Phase 10e: command palette and slash commands (into `dev`) |
 
 ## Key decisions
 
@@ -149,6 +151,21 @@
   `reset_password --remove-2fa`, admin action. Demo: lee has 2FA. Builders
   ran as sub agents in worktrees. Details in `phases/authenticator-2fa/`.
 
+- **Phase 10e (command palette):** plan `plans/p10e-command-palette.md`
+  (Avk 1 Dec: all recommended Q1–Q5). ⌘K on the chat page only; search
+  `/chat/search/` (visible_for, current rooms, not deleted, 20 newest, ≥2
+  chars, 20/10 s charged only on real queries); `?room=&message=` jump;
+  `/clear` `/invite` `/leave` (groups only; in a DM a toast, not sent) `/me`;
+  unknown `/word` sent as text; `Message.Kinds.ACTION` + chat/0009,
+  `CONVERSATION_KINDS`; `/me` can't be a reply; clear dialog "Also delete my
+  messages for everyone" (all own messages incl. cleared ones, soft delete,
+  reactions + mentions removed, per-viewer `messages_deleted`); clear frame
+  reaches all your tabs; summaries rows `last_kind`/`last_name`. Builders ran
+  as sub agents in worktrees. Deferred: SQLite non-ASCII case folding,
+  search scan cap/FTS/trigram, `?around=` history, delete_mine frame size
+  (author/range frame), "Group · N members" in the palette. Details in
+  `phases/command-palette/`.
+
 ## Roadmap
 
 Decided after P10d (29 Nov 2026):
@@ -163,7 +180,7 @@ Decided after P10d (29 Nov 2026):
    Was: **P12b authenticator app** (optional TOTP 2FA at sign-in incl. admin, pyotp +
    segno inline-SVG QR, TOTP code also accepted on /account/recover/;
    needs database-designer; builders backend, frontend, devops).
-3. P10e command palette (⌘K, search, `/clear` `/invite` `/leave` `/me`).
+3. P10e command palette — MERGED into `dev` (#35), not yet released.
 4. P11 polish: shortcuts help, group colours (8 presets), and the "worth
    doing" backlog (badge/preview contrast in Slate/Paper, clearing counts
    across tabs, 44 px phone back button, mute without JS, README shots).
@@ -202,3 +219,4 @@ Decided after P10d (29 Nov 2026):
 ## Releases
 - v1.0.0 tag (cfd8dce): release run cancelled (test hung 6 h); no image.
 - v1.1.0 (34aec55): released 2026-11-30, run 46349454619 success; image ghcr.io/achuthvarghese/relay:1.1.0; GitHub Release "Relay 1.1.0" with notes. Next for the user: deploy on the home server (docs/deploy.md).
+- v1.2.0 (tag on 555eaae by Avk, before #33 merged): image ghcr.io/achuthvarghese/relay:1.2.0 built (run 46566979871); github_release job failed (no CHANGELOG section at the tag); Avk created the GitHub Release by hand (notes to paste: releases/v1.2.0-notes.md in project files). Lesson: merge the notes PR before tagging. #33 merged later; dev fast-forwarded to master 4eca94e.
