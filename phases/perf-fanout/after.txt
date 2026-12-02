@@ -1,0 +1,38 @@
+backend: redis 7.0.15 (local, channel layer + cache); db: sqlite file; 50 members x 2 inbox sockets + 50 room sockets (tab A on this group, tab B on chat list); 5035 msgs; 5 runs, medians
+
+metric                                         plain msg     @all 49
+total wall send->last frame (ms)                     230         264
+  sender's room socket first frame (ms)              131         128
+  last room socket frame (ms)                        161         153
+  first / median inbox room_activity (ms)            160         150
+  median inbox room_activity (ms)                    190         180
+  last inbox room_activity (ms)                      230         211
+  last notify frame (ms)                               0         264
+DB queries, total                                      8          10
+  queries in room_counts                               0           0
+  queries in notif_build                               0           1
+  queries in ratelimit.hit                             0           0
+  queries in notify_inboxes                            1           1
+  queries in other                                     0           0
+  queries in save/receive (other labels)               7           8
+inbox socket handler total, 100 sockets (ms)          54          44
+room socket handler total, 50 sockets (ms)            27          22
+room_counts calls (inbox sockets)                      0           0
+room_counts total time, serial (ms)                    0           0
+room_counts SQL time (ms)                              0           0
+notify_inboxes time (ms)                             107          84
+  async_to_sync calls in notify_inboxes                1           1
+async_to_sync calls, total                           152         251
+notif_build (incl. prefs query) (ms)                   0           2
+notif_send (rate limits+sends) (ms)                    0          24
+ratelimit.hit calls                                    3           3
+ratelimit.hit time total (ms)                          1           4
+cache.get calls                                        1           1
+cache.get_many calls                                   0           2
+cache.set calls                                        1           1
+save+frames+notify handler total (ms)                118         118
+cache.set_many calls                                   0           2
+redis commands total                                 767        1608
+
+room_summaries_for_users (50 users; NOT on send path, used by live_rooms.room_added): median 67 ms, 6 queries, per-query ms [0.0, 0.0, 0.0, 6.0, 1.0, 0.0]
+plans: /tmp/claude-0/-home-user/c4d070c5-2e29-5814-b815-127a7c15a7ca/scratchpad/perf/plans.txt
