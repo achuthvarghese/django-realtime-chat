@@ -6,15 +6,18 @@ ONLINE_WINDOW. This works across server processes and recovers from crashed
 processes, whose rows simply go stale.
 """
 
+import logging
 from datetime import timedelta
 
 from django.contrib.auth import get_user_model
 from django.db.models import Count, F, OuterRef, Q, Subquery
 from django.utils import timezone
 
+from chat import realtime
 from chat.models import Connection, Mention, Message, ReadState, Room
 
 User = get_user_model()
+logger = logging.getLogger(__name__)
 
 ONLINE_WINDOW = timedelta(seconds=90)
 STALE_AFTER = timedelta(hours=1)
@@ -64,10 +67,39 @@ def close_connection(user, channel_name):
     return not is_online(user)
 
 
-def mark_read(user, room, when=None):
+def has_unread(user, room_id):
+    """True if `user` has unread messages from others in the room."""
+    when = (
+        ReadState.objects.filter(user=user, room_id=room_id)
+        .values_list("last_read_at", flat=True)
+        .first()
+    )
+    unread = _unread_messages(user).filter(room_id=room_id)
+    if when is not None:
+        unread = unread.filter(created_at__gt=when)
+    return unread.exists()
+
+
+def mark_read(user, room, when=None, notify=False):
+    """Mark the room read up to `when` (now). With `notify`, and only if
+    something was unread, the user's inbox sockets get a `room_read` frame,
+    so their other tabs and devices clear the badge too. A failed send is
+    logged and skipped: the next resync shows the right count anyway."""
+    was_unread = notify and has_unread(user, room.pk)
     ReadState.objects.update_or_create(
         user=user, room=room, defaults={"last_read_at": when or timezone.now()}
     )
+    if was_unread:
+        try:
+            realtime.send_to_inbox(
+                user.pk, {"type": "inbox.room_read", "room": str(room.pk)}
+            )
+        except Exception as error:
+            logger.warning(
+                "Couldn't send room_read for room %s (%s)",
+                room.pk,
+                type(error).__name__,
+            )
 
 
 # Unread and mention counts stop at this many per chat (badges show "99+"),

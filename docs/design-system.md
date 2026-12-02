@@ -37,7 +37,7 @@ Three independent attributes on `<html>`:
 | Slate + Electric | `#1c2430` | `#3d7bff` | `#22c3a6` |
 | Plum + Rose | `#2a1630` | `#ff4f8b` | `#ffb547` |
 | Moss + Tangerine | `#17241e` | `#ff7a2f` | `#7bd88f` |
-| Paper + Red | `#eceef2` | `#e5484d` | `#2f6fde` |
+| Paper + Red | `#eceef2` | `#cf2e33` | `#2f6fde` |
 
 Paper switches its chrome to graphite tones in dark mode.
 
