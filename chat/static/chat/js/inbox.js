@@ -413,20 +413,27 @@
         return true;
     }
 
-    // Read time per room from room_read frames (your other tabs). The
-    // counts in room_activity are worked out when the message is sent, so
-    // one can arrive after you read that chat elsewhere: a message sent at
-    // or before that read keeps the cleared badge.
+    // The counts in room_activity are worked out when each message is
+    // sent, by the sender's server thread, so they can arrive out of order
+    // or after you read that chat in another tab. Per room, remember when
+    // you last read it (room_read) and the newest message whose counts were
+    // applied; counts from a message sent before either are skipped (the
+    // row still moves and shows the preview).
     const readUpTo = new Map(); // room id -> ms
-    function readSince(roomId, message) {
-        const read = readUpTo.get(roomId);
+    const countedUpTo = new Map(); // room id -> ms
+    function staleCounts(roomId, message) {
         const sent = Date.parse(message && message.created_at);
-        return read !== undefined && !Number.isNaN(sent) && sent <= read;
+        if (Number.isNaN(sent)) return false;
+        const read = readUpTo.get(roomId);
+        const counted = countedUpTo.get(roomId);
+        if ((read !== undefined && sent <= read) || (counted !== undefined && sent < counted)) return true;
+        countedUpTo.set(roomId, sent);
+        return false;
     }
 
     function onActivity(event) {
         if (event.room === openRoom && findLink(event.room)) return; // the room socket handles it
-        const stale = readSince(event.room, event.message);
+        const stale = staleCounts(event.room, event.message);
         const mentions = !stale && typeof event.mentions === "number" ? event.mentions : null;
         const unread = stale ? null : event.unread;
         if (!showMessage(event.room, event.message, { unread, mentions })) {
@@ -469,7 +476,7 @@
                 upsertRoom(room, { moveToTop: moveToTop || !findLink(room.id), startedAt });
                 const later = pending.get(roomId).activity;
                 if (later) {
-                    const stale = readSince(roomId, later.message);
+                    const stale = staleCounts(roomId, later.message);
                     const mentions = !stale && typeof later.mentions === "number" ? later.mentions : null;
                     showMessage(roomId, later.message, { unread: stale ? null : later.unread, mentions });
                 }

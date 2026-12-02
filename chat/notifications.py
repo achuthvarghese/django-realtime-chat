@@ -236,21 +236,13 @@ def _modes(user_pks, sender_pk):
     under_sender_cap = ratelimit.hit_many(
         (f"notify:{pk}:{sender_pk}", SENDER_LIMIT, NOTIFY_WINDOW) for pk in user_pks
     )
-    loud = [pk for pk, ok in zip(user_pks, under_sender_cap) if ok]
-    under_overall = dict(
-        zip(
-            loud,
-            ratelimit.hit_many(
-                (f"notify:{pk}", NOTIFY_LIMIT, NOTIFY_WINDOW) for pk in loud
-            ),
-        )
+    loud = [i for i, ok in enumerate(under_sender_cap) if ok]
+    under_overall = ratelimit.hit_many(
+        (f"notify:{user_pks[i]}", NOTIFY_LIMIT, NOTIFY_WINDOW) for i in loud
     )
-    modes = []
-    for pk, ok in zip(user_pks, under_sender_cap):
-        if not ok:
-            modes.append("silent")
-        else:
-            modes.append("alert" if under_overall[pk] else None)
+    modes = ["silent"] * len(user_pks)
+    for i, ok in zip(loud, under_overall):
+        modes[i] = "alert" if ok else None
     return modes
 
 

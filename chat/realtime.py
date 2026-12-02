@@ -49,8 +49,9 @@ def send_to_inbox(user_pk, event):
 def send_to_inboxes(events, layer=None):
     """Send each (user pk, event) to that user's inbox sockets, all at once:
     one hop into the event loop and the group sends run together, instead
-    of one blocking round trip per user. Each user's events keep their
-    order. A failed send is logged and skipped; returns how many failed."""
+    of one blocking round trip per user. The sends run concurrently, so
+    pass at most one event per user when order matters. A failed send is
+    logged and skipped; returns how many failed."""
     layer = layer or get_channel_layer()
     if layer is None or not events:
         return 0

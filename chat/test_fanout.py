@@ -246,3 +246,53 @@ class TestNotificationRateLimitsBatched:
         [events] = sent.call_args.args
         assert [pk for pk, _e in events] == [p.pk for p in people]
         assert not any(e["data"]["silent"] for _pk, e in events)
+
+
+@pytest.mark.django_db
+class TestModesKeepOrder:
+    def setup_method(self):
+        cache.clear()
+
+    def test_repeated_recipient_counts_in_order(self, maya, arjun):
+        import time
+
+        now = time.time()
+        cache.set(f"notify:{arjun.pk}", [now] * (notifications.NOTIFY_LIMIT - 1), 60)
+        modes = notifications._modes([arjun.pk, arjun.pk], maya.pk)
+        assert modes == ["alert", None]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("seed", range(12))
+def test_counts_and_summaries_match_one_by_one(seed, maya, arjun, lee, group):
+    """Random visibility, deletes, mentions, replies, read times and time
+    ties: the batched results equal the per-person ones."""
+    import random
+
+    rng = random.Random(seed)
+    people = [maya, arjun, lee]
+    start = timezone.now() - timedelta(hours=1)
+    with mock.patch.object(presence, "COUNT_CAP", 6):
+        messages = []
+        for _ in range(rng.randint(0, 25)):
+            visible = [p for p in people if rng.random() < 0.7]
+            reply_to = rng.choice(messages) if messages and rng.random() < 0.3 else None
+            m = post(
+                group,
+                rng.choice(people),
+                at=start + timedelta(seconds=rng.randint(0, 8)),
+                visible=visible or [maya],
+                reply_to=reply_to,
+                mention=[p for p in people if rng.random() < 0.2],
+            )
+            if rng.random() < 0.15:
+                Message.objects.filter(pk=m.pk).update(deleted_at=timezone.now())
+            messages.append(m)
+        for p in people:
+            if rng.random() < 0.6:
+                read(p, group, start + timedelta(seconds=rng.randint(0, 8)))
+        got = presence.room_counts_for_users(group.id, [p.pk for p in people], True)
+        assert got == one_by_one(group, people)
+    summaries = room_summaries_for_users(group.id, people)
+    for p in people:
+        assert summaries[p.pk] == room_summary(p, group.id)
