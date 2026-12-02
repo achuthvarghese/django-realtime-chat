@@ -82,24 +82,38 @@ def has_unread(user, room_id):
 
 def mark_read(user, room, when=None, notify=False):
     """Mark the room read up to `when` (now). With `notify`, and only if
-    something was unread, the user's inbox sockets get a `room_read` frame,
-    so their other tabs and devices clear the badge too. A failed send is
-    logged and skipped: the next resync shows the right count anyway."""
-    was_unread = notify and has_unread(user, room.pk)
-    ReadState.objects.update_or_create(
-        user=user, room=room, defaults={"last_read_at": when or timezone.now()}
+    messages from others arrived since the last read, the user's inbox
+    sockets get a `room_read` frame, so their other tabs and devices clear
+    the badge too. One read of the old time, one write and (with `notify`)
+    one EXISTS over the range just marked read. A failed send is logged and
+    skipped: the next resync shows the right count anyway."""
+    when = when or timezone.now()
+    before = (
+        ReadState.objects.filter(user=user, room=room)
+        .values_list("last_read_at", flat=True)
+        .first()
     )
-    if was_unread:
-        try:
-            realtime.send_to_inbox(
-                user.pk, {"type": "inbox.room_read", "room": str(room.pk)}
-            )
-        except Exception as error:
-            logger.warning(
-                "Couldn't send room_read for room %s (%s)",
-                room.pk,
-                type(error).__name__,
-            )
+    if before is None:
+        ReadState.objects.update_or_create(
+            user=user, room=room, defaults={"last_read_at": when}
+        )
+    else:
+        ReadState.objects.filter(user=user, room=room).update(last_read_at=when)
+    if not notify:
+        return
+    newly_read = _unread_messages(user).filter(room=room, created_at__lte=when)
+    if before is not None:
+        newly_read = newly_read.filter(created_at__gt=before)
+    if not newly_read.exists():
+        return
+    try:
+        realtime.send_to_inbox(
+            user.pk, {"type": "inbox.room_read", "room": str(room.pk)}
+        )
+    except Exception as error:
+        logger.warning(
+            "Couldn't send room_read for room %s (%s)", room.pk, type(error).__name__
+        )
 
 
 # Unread and mention counts stop at this many per chat (badges show "99+"),

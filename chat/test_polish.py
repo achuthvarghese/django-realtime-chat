@@ -72,6 +72,16 @@ class TestRoomRead:
         presence.mark_read(maya, room)
         assert not presence.has_unread(maya, room.pk)
 
+    def test_read_frame_cost_stays_small(
+        self, maya, arjun, room, presence_sends, django_assert_max_num_queries
+    ):
+        presence.mark_read(maya, room)
+        say(room, arjun)
+        # Old read time, the write, one EXISTS over the newly read range.
+        with django_assert_max_num_queries(3):
+            presence.mark_read(maya, room, notify=True)
+        assert len(presence_sends) == 1
+
     def test_a_failed_send_still_marks_read(self, maya, arjun, room, caplog):
         from unittest import mock
 
