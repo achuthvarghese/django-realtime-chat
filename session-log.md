@@ -61,6 +61,7 @@
 | #34 | claude/project-thread-qijl22 | Branching: work goes into `dev` by PR; releases take `dev` into `master` and tag it (first PR into `dev`) |
 | #33 | dev-release-v1.2 | CHANGELOG: v1.2.0 release notes |
 | #35 | dev-command-palette | Phase 10e: command palette and slash commands (into `dev`) |
+| #36 | dev-shortcuts-colours | Phase 11b: keyboard shortcuts sheet and group colours (into `dev`) |
 
 ## Key decisions
 
@@ -166,6 +167,18 @@
   (author/range frame), "Group · N members" in the palette. Details in
   `phases/command-palette/`.
 
+- **Phase 11b (shortcuts and group colours):** plan `plans/p11b-shortcuts-colours.md`
+  (Avk 1 Dec: all recommended Q1–Q5). "?" (chat page, outside text-like
+  fields) and the account menu open a shortcuts sheet listing only existing
+  keys. `Room.color` (8 presets) + chat/0010; admins only (group action
+  `color`, error `bad_color`), no system message, live via `room_updated` /
+  `room_changed`; blank keeps the accent. Two tone sets: deep (white
+  initials) on light surfaces, soft (dark initials) on dark surfaces and the
+  sidebar chrome. Built directly by the orchestrator (no builder sessions).
+  Deferred: room colour in palette message hits, JS tests for colour
+  frames, fresh docs/images. Seed note: arjun is also a Design team admin.
+  Details in `phases/shortcuts-colours/`.
+
 ## Roadmap
 
 Decided after P10d (29 Nov 2026):
@@ -181,6 +194,7 @@ Decided after P10d (29 Nov 2026):
    segno inline-SVG QR, TOTP code also accepted on /account/recover/;
    needs database-designer; builders backend, frontend, devops).
 3. P10e command palette — MERGED into `dev` (#35), not yet released.
+   P11b shortcuts sheet and group colours — MERGED into `dev` (#36, 2 Dec), not yet released. Next: P11c polish backlog.
 4. P11 polish: shortcuts help, group colours (8 presets), and the "worth
    doing" backlog (badge/preview contrast in Slate/Paper, clearing counts
    across tabs, 44 px phone back button, mute without JS, README shots).
