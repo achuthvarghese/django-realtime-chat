@@ -413,10 +413,23 @@
         return true;
     }
 
+    // Read time per room from room_read frames (your other tabs). The
+    // counts in room_activity are worked out when the message is sent, so
+    // one can arrive after you read that chat elsewhere: a message sent at
+    // or before that read keeps the cleared badge.
+    const readUpTo = new Map(); // room id -> ms
+    function readSince(roomId, message) {
+        const read = readUpTo.get(roomId);
+        const sent = Date.parse(message && message.created_at);
+        return read !== undefined && !Number.isNaN(sent) && sent <= read;
+    }
+
     function onActivity(event) {
         if (event.room === openRoom && findLink(event.room)) return; // the room socket handles it
-        const mentions = typeof event.mentions === "number" ? event.mentions : null;
-        if (!showMessage(event.room, event.message, { unread: event.unread, mentions })) {
+        const stale = readSince(event.room, event.message);
+        const mentions = !stale && typeof event.mentions === "number" ? event.mentions : null;
+        const unread = stale ? null : event.unread;
+        if (!showMessage(event.room, event.message, { unread, mentions })) {
             // Missed the room_added frame (e.g. while reconnecting): fetch the row.
             fetchRoom(event.room, { activity: event });
         }
@@ -456,8 +469,9 @@
                 upsertRoom(room, { moveToTop: moveToTop || !findLink(room.id), startedAt });
                 const later = pending.get(roomId).activity;
                 if (later) {
-                    const mentions = typeof later.mentions === "number" ? later.mentions : null;
-                    showMessage(roomId, later.message, { unread: later.unread, mentions });
+                    const stale = readSince(roomId, later.message);
+                    const mentions = !stale && typeof later.mentions === "number" ? later.mentions : null;
+                    showMessage(roomId, later.message, { unread: stale ? null : later.unread, mentions });
                 }
             }
         } catch (error) {
@@ -617,6 +631,10 @@
             } else if (data.type === "room_read") {
                 // You read this chat in another tab or device: clear its badges.
                 const link = typeof data.room === "string" ? findLink(data.room) : null;
+                const readAt = Date.parse(data.read_at);
+                if (typeof data.room === "string" && !Number.isNaN(readAt)) {
+                    readUpTo.set(data.room, Math.max(readAt, readUpTo.get(data.room) || 0));
+                }
                 if (link && data.room !== openRoom) {
                     setMentions(link, 0);
                     setUnread(link, 0);

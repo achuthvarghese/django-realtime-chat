@@ -27,6 +27,37 @@ def hit(key, limit, window, now=None):
     return True
 
 
+def hit_many(requests, now=None):
+    """hit() for many (key, limit, window) at once, in two cache calls (one
+    get_many, one set_many per window length) instead of two per key.
+    Returns a list of booleans in the same order. Repeated keys count in
+    order, as separate hit() calls would."""
+    now = time.time() if now is None else now
+    requests = list(requests)
+    if not requests:
+        return []
+    stored = cache.get_many(list(dict.fromkeys(key for key, _l, _w in requests)))
+    windows = {}
+    changed = {}
+    allowed = []
+    for key, limit, window in requests:
+        recent = [t for t in stored.get(key, []) if now - t < window]
+        if len(recent) >= limit:
+            allowed.append(False)
+            continue
+        recent.append(now)
+        stored[key] = recent
+        changed[key] = recent
+        windows[key] = max(windows.get(key, 0), int(window) + 1)
+        allowed.append(True)
+    by_timeout = {}
+    for key, recent in changed.items():
+        by_timeout.setdefault(windows[key], {})[key] = recent
+    for timeout, values in by_timeout.items():
+        cache.set_many(values, timeout=timeout)
+    return allowed
+
+
 def exceeded(key, limit, window, now=None):
     """True if `key` already has `limit` events in the last `window` seconds.
     Counts nothing; pair with `record` to count only some events (failed
