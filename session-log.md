@@ -66,6 +66,9 @@
 | #33 | dev-release-v1.2 | CHANGELOG: v1.2.0 release notes |
 | #35 | dev-command-palette | Phase 10e: command palette and slash commands (into `dev`) |
 | #36 | dev-shortcuts-colours | Phase 11b: keyboard shortcuts sheet and group colours (into `dev`) |
+| #37 | dev → master | Sync (no tag) |
+| #38 | dev-polish-backlog | Phase 11c: polish backlog (into `dev`) |
+| #39 | dev → master | Sync (no tag), open |
 
 ## Key decisions
 
@@ -183,6 +186,19 @@
   frames, fresh docs/images. Seed note: arjun is also a Design team admin.
   Details in `phases/shortcuts-colours/`.
 
+- **Phase 11c (polish backlog):** plan `plans/p11c-polish-backlog.md` (Avk
+  2 Dec: all recommended Q1–Q5; performance split out to P11d). Inbox frame
+  `room_read` (only when messages from others were newly read; ≤3 queries),
+  `room_added.added_by` + `#rooms-status` live region, `room_refresh.deleted`
+  (single deletes) closes notifications, `throttle.clear_account` after a
+  correct 2FA code (per-IP kept). Slate `--on-accent #0b1424`, Paper accent
+  `#cf2e33`, Paper `--preview-opacity`/`--time-opacity` 0.9. 44 px phone
+  back, midnight divider relabel (`data-date`), reaction snap only at the
+  very bottom, README shots refreshed (256-colour PNGs). Dropped: 4001
+  reconnect (fixed), second 2FA tab page (exists), mute without JS, palette
+  hit colour. Built directly by the orchestrator. Details in
+  `phases/polish-backlog/`.
+
 ## Roadmap
 
 Decided after P10d (29 Nov 2026):
@@ -198,7 +214,7 @@ Decided after P10d (29 Nov 2026):
    segno inline-SVG QR, TOTP code also accepted on /account/recover/;
    needs database-designer; builders backend, frontend, devops).
 3. P10e command palette — MERGED into `dev` (#35), not yet released.
-   P11b shortcuts sheet and group colours — MERGED into `dev` (#36, 2 Dec), not yet released. Next: P11c polish backlog.
+   P11b shortcuts sheet and group colours — MERGED into `dev` (#36, 2 Dec), not yet released. P11c polish backlog — MERGED into `dev` (#38, 2 Dec); sync #39. Next: P11d faster fan-out (`dev-perf-fanout`): room_summaries_for_users, notify_inboxes gather, ratelimit hit_many, per-socket room_counts (~300 queries/message in a 50-member group).
 4. P11 polish: shortcuts help, group colours (8 presets), and the "worth
    doing" backlog (badge/preview contrast in Slate/Paper, clearing counts
    across tabs, 44 px phone back button, mute without JS, README shots).
