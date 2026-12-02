@@ -19,7 +19,19 @@
         try {
             const response = await fetch(panel.dataset.detailsUrl, { credentials: "same-origin" });
             if (!response.ok) throw new Error(String(response.status));
+            // A colour option with focus keeps it across the reload (arrow
+            // keys move through the colours, each one saved and reloaded).
+            const focusedColor = document.activeElement?.matches?.(".color-pick__input") ? document.activeElement.value : null;
             panel.innerHTML = await response.text(); // trusted, escaped server template
+            if (pendingColor !== null) {
+                const pending = [...panel.querySelectorAll(".color-pick__input")].find((input) => input.value === pendingColor);
+                if (pending) pending.checked = true;
+                showColorName();
+            }
+            if (focusedColor !== null) {
+                const option = [...panel.querySelectorAll(".color-pick__input")].find((input) => input.value === focusedColor);
+                option?.focus({ preventScroll: true });
+            }
             wireAddPeople();
             document.dispatchEvent(new CustomEvent("relay:details-loaded"));
         } catch (error) {
@@ -134,6 +146,43 @@
             notify("That didn't work. Check your connection and try again.");
         }
     });
+
+    // Group colour: picking one saves it straight away. Arrow keys move
+    // through the options, so wait a moment and save only where they stop.
+    // The pick is kept here, not in the form: the panel can be reloaded
+    // meanwhile (a socket echo, another admin's change) and load() puts the
+    // pending pick back.
+    let colorTimer = null;
+    let pendingColor = null;
+    panel.addEventListener("change", (event) => {
+        if (!event.target.matches(".color-pick__input")) return;
+        pendingColor = event.target.value;
+        showColorName();
+        clearTimeout(colorTimer);
+        colorTimer = setTimeout(saveColor, 350);
+    });
+    async function saveColor() {
+        const color = pendingColor;
+        try {
+            const result = await postGroup("color", [["color", color]]);
+            if (!result.ok) notify(result.error || "Couldn't change the colour. Try again.");
+        } catch (error) {
+            console.warn("Relay: saving the group colour failed.", error);
+            notify("That didn't work. Check your connection and try again.");
+        }
+        // A newer pick waits for its own save; otherwise show what was saved.
+        if (pendingColor === color) {
+            pendingColor = null;
+            await load();
+        }
+    }
+    // The legend names the chosen colour ("Colour · Violet"); the options
+    // carry their names for screen readers, but touch has no tooltips.
+    function showColorName() {
+        const checked = panel.querySelector(".color-pick__input:checked");
+        const name = panel.querySelector("[data-color-name]");
+        if (checked && name) name.textContent = checked.closest(".color-pick__option").title;
+    }
 
     // Slash commands from the composer (chat.js): /leave and /invite @name
     // do what the Details panel's buttons do. chat.js shows what comes back.

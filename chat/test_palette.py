@@ -128,6 +128,7 @@ class TestSearch:
                     "title": "Arjun Kumar",
                     "initials": "AK",
                     "is_group": False,
+                    "color": "",
                 },
                 "user": "arjun",
                 "name": "Arjun Kumar",
@@ -148,6 +149,7 @@ class TestSearch:
             "title": "Team",
             "initials": "TE",
             "is_group": True,
+            "color": "",
         }
 
     def test_actions_are_found(self, client, maya, dm):

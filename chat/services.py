@@ -129,7 +129,7 @@ def set_muted(user, room, muted):
 
 def muted_rooms(user):
     """The user's muted chats, most recently muted first: [{id, title,
-    initials, is_group, muted_at}]."""
+    initials, is_group, color, muted_at}]."""
     entries = (
         Membership.objects.filter(user=user, muted_at__isnull=False)
         .select_related("room")
@@ -146,6 +146,7 @@ def muted_rooms(user):
                 "title": title,
                 "initials": initials(title),
                 "is_group": room.type == Room.RoomTypes.GROUP,
+                "color": room.color if room.type == Room.RoomTypes.GROUP else "",
                 "muted_at": entry.muted_at,
             }
         )

@@ -82,8 +82,8 @@ with `python manage.py createsuperuser` if you need `/admin/`.
 
 | Room | Type | Members (admins in bold) | What's in it |
 | --- | --- | --- | --- |
-| Design team | Group, created by maya | **maya**, **arjun**, anika, lee | 136 messages over about two weeks, enough for **infinite scroll** (the room opens with 50); grouping and day separators; one **edited** message; two group events; three **replies**; **reactions**; **mentions**; an old "Deploy checklist" from arjun, more than 120 messages back, to find with search |
-| Ops | Group, created by lee | **lee**, omar, sofia, maya | Deploy chatter; one **deleted** message ("Message deleted"); a group event; two **replies**, one quoting the deleted message; **mentions**; one `/me` line from maya ("* Maya Rao is heading to the war room") |
+| Design team | Group, created by maya | **maya**, **arjun**, anika, lee | Violet avatar. 136 messages over about two weeks, enough for **infinite scroll** (the room opens with 50); grouping and day separators; one **edited** message; two group events; three **replies**; **reactions**; **mentions**; an old "Deploy checklist" from arjun, more than 120 messages back, to find with search |
+| Ops | Group, created by lee | **lee**, omar, sofia, maya | Teal avatar. Deploy chatter; one **deleted** message ("Message deleted"); a group event; two **replies**, one quoting the deleted message; **mentions**; one `/me` line from maya ("* Maya Rao is heading to the war room") |
 | Book club | Group, created by anika | **anika**, sofia, priya, omar, maya | A week-old thread plus recent replies; Priya has cleared her older history; one **reply** whose original Priya can't see; **reactions** Priya can't see; a **mention** of Priya on each side of her clear point |
 | Maya ↔ Arjun | Direct | maya, arjun | Short recent exchange, all read; one **reply**; a **reaction** |
 | Maya ↔ Anika | Direct | maya, anika | One unread message for Maya |
@@ -106,6 +106,9 @@ with `python manage.py createsuperuser` if you need `/admin/`.
 5. **Themes**: sign in as `arjun`, `anika`, `omar` or `sofia` to see their saved
    palettes, or change yours in Settings → Appearance.
 6. **New chat**: as `sam`, use New chat to message `maya`, or create a group.
+7. **Colours and shortcuts**: as `maya` (an admin of Design team), open its
+   Details panel and pick another colour; the avatar changes at once. Press ?
+   for the shortcuts sheet.
 7. **Phone layout**: open the site with your browser's device toolbar; tap a
    message to show its actions (React and Reply, plus Edit and Delete on
    yours) and the names of who reacted.

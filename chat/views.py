@@ -216,6 +216,11 @@ def search(request):
                     "title": title,
                     "initials": initials(title),
                     "is_group": message.room.type == Room.RoomTypes.GROUP,
+                    "color": (
+                        message.room.color
+                        if message.room.type == Room.RoomTypes.GROUP
+                        else ""
+                    ),
                 },
                 "user": message.user.username,
                 "name": name,
@@ -319,6 +324,7 @@ def room_details(request, room_id):
         "admin_count": sum(1 for m in memberships if m.is_admin),
         "created_by": display_name(room.created_by) if room.created_by else None,
         "max_group_name": MAX_GROUP_NAME,
+        "colors": Room.Colors.choices,
         "muted": summary["muted"],
     }
     return render(request, "chat/partials/details.html", context)
@@ -389,6 +395,8 @@ def group_action(request, room_id, action):
             groups.add_members(room, user, request.POST.getlist("members"))
         elif action == "rename":
             groups.rename(room, user, request.POST.get("name"))
+        elif action == "color":
+            groups.set_color(room, user, request.POST.get("color"))
         elif action in ("remove", "make-admin", "remove-admin"):
             target = get_object_or_404(User, username=request.POST.get("username", ""))
             if action == "remove":

@@ -11,13 +11,13 @@
 | `/account/recover/` | `account:recover` | Signed out (signed in: redirect to `/chat/`) | Reset a forgotten password with a recovery code (an authenticator code is not accepted). See [Recover account](#recover-account). Failed attempts: 5 per username or 20 per address in 15 minutes, then HTTP `429` "Too many attempts. Please try again later." |
 | `/chat/` | `chat:chat` | Signed in | Room list; `?room=<uuid>` opens a room, and `&message=<uuid>` scrolls to that message (a value that isn't a UUID is ignored). A room you can't open (not a member, deleted, unknown or a bad id) redirects to `/chat/` with the notice "That chat isn’t available. You may have been removed, or it was deleted." |
 | `/chat/people/?q=` | `chat:people` | Signed in | JSON people search for New chat and the command palette |
-| `/chat/search/?q=` | `chat:search` | Signed in | JSON message search for the command palette: `{"results": [...]}`, newest first, at most 20. A query under 2 characters (after trimming) gives `{"results": []}`; longer queries are cut to 100 characters. Only messages in rooms you're in that you can still see, and not deleted or system events. 20 requests per 10 seconds per user, then HTTP `429` with `{"error": "Slow down"}`. Each result: `id`, `room` (`id`, `title`, `initials`, `is_group`), `user`, `name`, `initials`, `kind`, `excerpt` (plain text, at most 120 characters), `created_at` and `url` (`/chat/?room=<uuid>&message=<uuid>`) |
+| `/chat/search/?q=` | `chat:search` | Signed in | JSON message search for the command palette: `{"results": [...]}`, newest first, at most 20. A query under 2 characters (after trimming) gives `{"results": []}`; longer queries are cut to 100 characters. Only messages in rooms you're in that you can still see, and not deleted or system events. 20 requests per 10 seconds per user, then HTTP `429` with `{"error": "Slow down"}`. Each result: `id`, `room` (`id`, `title`, `initials`, `is_group`, `color`), `user`, `name`, `initials`, `kind`, `excerpt` (plain text, at most 120 characters), `created_at` and `url` (`/chat/?room=<uuid>&message=<uuid>`) |
 | `/chat/rooms/<uuid>/messages/` | `chat:history` | Room members | JSON page of older messages: `?before=<message id>&limit=1..100`. `before` must be a message in this room that you can see; otherwise 400 `{"error": "Unknown message"}` |
-| `/chat/rooms/summaries/` | `chat:summaries` | Signed in | JSON `{"rooms": [...]}`: every room-list row, most recent first. The list resyncs with it when the inbox socket reconnects |
+| `/chat/rooms/summaries/` | `chat:summaries` | Signed in | JSON `{"rooms": [...]}`: every room-list row, most recent first, each with `color` (a group's colour key, or `""`). The list resyncs with it when the inbox socket reconnects |
 | `/chat/rooms/<uuid>/summary/` | `chat:summary` | Room members | JSON room-list row (the `room` object of the inbox `room_added` frame) |
 | `/chat/rooms/<uuid>/details/` | `chat:details` | Room members | HTML for the Details panel |
 | `/chat/rooms/<uuid>/mute/` | `chat:mute` | Room members (404 otherwise) | POST `muted=1` (mute) or `muted=0` (unmute). Muting an already muted chat keeps its first mute time. JSON `{"ok": true, "muted": true}` with `Accept: application/json`; otherwise a redirect to the chat (or a same-site `next`) with "Chat muted." or "Chat unmuted.". Any other `muted` value: 400 `{"ok": false, "error": "Invalid value"}` |
-| `/chat/rooms/<uuid>/group/<action>/` | `chat:group_action` | Room members | POST; `action` is `add` (`members`), `rename` (`name`), `make-admin`, `remove-admin`, `remove` (`username`), `leave` or `delete`. JSON with `Accept: application/json`, otherwise a redirect with a notice |
+| `/chat/rooms/<uuid>/group/<action>/` | `chat:group_action` | Room members | POST; `action` is `add` (`members`), `rename` (`name`), `color` (`color`: one of the colour keys, or blank for the palette accent), `make-admin`, `remove-admin`, `remove` (`username`), `leave` or `delete`. JSON with `Accept: application/json`, otherwise a redirect with a notice |
 | `/chat/new/direct/` | `chat:start_direct` | Signed in | POST `username`; opens or creates the direct chat |
 | `/chat/new/group/` | `chat:start_group` | Signed in | POST `name` and `members`; creates a group |
 | `/account/settings/` | `account:settings` | Signed in | Redirects to the Profile section |
@@ -189,7 +189,7 @@ Ask the person who runs this Relay to reset it." See
 - Below 1024px, a search button sits in the room list header. It opens the
   command palette.
 - The footer row (your avatar, name and @username, with a chevron) is the
-  **account menu** button: it opens Settings and Sign out above it, and the
+  **account menu** button: it opens Settings, Keyboard shortcuts and Sign out above it, and the
   chevron flips while it's open. Escape or a click elsewhere closes it. On the
   tablet rail the avatar alone is the button. The theme is changed in
   Settings → Appearance; the chat screen has no Theme button.
@@ -231,6 +231,33 @@ an invalid id too.
 | No chats yet and an empty box | "No chats yet." |
 | Too many searches at once | "Slow down a moment, then try again." |
 | The search failed | "Search isn’t available right now. Try again." |
+
+### Keyboard shortcuts
+
+Press **?** on the chat page, outside a text box, to open the shortcuts
+sheet. Pick **Keyboard shortcuts** in the account menu to open it too. It is
+a dialog: Escape, the × button or a click outside it closes it, and focus
+goes back to what opened it. On Apple devices, Ctrl shows as ⌘. The
+palette's footer also shows "? shortcuts". Typing "?" in a text box types a
+question mark.
+
+The sheet lists only shortcuts the app has:
+
+| Area | Keys | What it does |
+| --- | --- | --- |
+| General | Ctrl K (⌘K) | Open the [command palette](#command-palette-and-search) |
+| General | ? | Show the sheet |
+| General | Esc | Close a menu, dialog or panel |
+| Writing | Enter | Send |
+| Writing | Shift Enter | New line |
+| Writing | ↑ (empty box) | Edit your last message |
+| Writing | @ | Mention someone |
+| Writing | / (at the start) | Open the commands |
+| Writing | Esc | Cancel a reply |
+| Messages | ↑ and ↓ | Move to the previous or next message |
+| Messages | Home and End | Go to the first or last loaded message |
+| Messages | ← and → | Move between reactions in the picker |
+| Messages | Enter and Esc | Save or cancel an edit |
 
 ### Open room
 
@@ -486,6 +513,7 @@ edit and leaves the panel open.
 | --- | --- | --- |
 | Name, member count, "Created by" | Everyone | Direct chats show the other person's @username instead |
 | Rename group | Admins | Inline form; the new name reaches everyone's header and sidebar live |
+| Colour | Admins | Radio buttons: Default (the palette accent, with a dashed ring) and eight colours, each shown on a sample avatar; the label names the chosen one ("Colour · Violet"). Picking one saves it at once; with arrow keys, it saves once the arrows stop for 350 ms. The avatar colour changes for everyone live. Without JavaScript a **Save colour** button appears |
 | Members | Everyone | You first, then admins, then others; Admin badge and online dot |
 | + Add people | Any member | Search by name or username, pick people as chips, **Add to group** |
 | Member menu (⋯) | Admins | **Make admin** / **Remove admin**, **Remove from group** (asks first) |
@@ -500,7 +528,7 @@ edit and leaves the panel open.
 | Action | Admins | Members |
 | --- | --- | --- |
 | Add people | ✅ | ✅ |
-| Rename, remove members, delete the group | ✅ | ❌ |
+| Rename, colour, remove members, delete the group | ✅ | ❌ |
 | Make someone admin, remove admin | ✅ | ❌ |
 | Leave | ✅ | ✅ |
 
@@ -584,7 +612,7 @@ the box goes back and an error shows. Without JavaScript, a **Save
 notifications** button posts the form.
 
 **Muted chats** lists your muted chats, most recently muted first, each with
-its avatar, title and "Muted <date>", and a checkbox. **Unmute selected**
+its avatar (in the group's colour), title and "Muted <date>", and a checkbox. **Unmute selected**
 unmutes the ticked ones (there is no "unmute all"); with JavaScript the
 button waits until something is ticked, the rows go in place, "Unmuted 2
 chats." shows and focus moves to the next row (or to "No muted chats." when

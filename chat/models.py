@@ -139,6 +139,19 @@ class Room(models.Model):
         PRIVATE = "private", "Private"
         GROUP = "group", "Group"
 
+    class Colors(models.TextChoices):
+        """Preset group avatar colours (P11b). Blank keeps the palette accent.
+        The CSS for each key is in core/static/core/css/relay.css."""
+
+        CORAL = "coral", "Coral"
+        AMBER = "amber", "Amber"
+        LIME = "lime", "Lime"
+        TEAL = "teal", "Teal"
+        SKY = "sky", "Sky"
+        INDIGO = "indigo", "Indigo"
+        VIOLET = "violet", "Violet"
+        ROSE = "rose", "Rose"
+
     id = models.UUIDField(
         primary_key=True, default=uuid.uuid4, editable=False, unique=True
     )
@@ -150,6 +163,10 @@ class Room(models.Model):
     )
     type = models.CharField(
         max_length=10, default=RoomTypes.PRIVATE, choices=RoomTypes.choices
+    )
+    # Group avatar colour, set by admins; blank = the palette accent.
+    color = models.CharField(
+        max_length=10, blank=True, default="", choices=Colors.choices
     )
 
     def __str__(self):

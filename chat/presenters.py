@@ -80,6 +80,9 @@ def _summary_row(
         "title": title,
         "initials": initials(title),
         "type": room.type,
+        # Group avatar colour key ("" = the palette accent; always "" for
+        # direct chats).
+        "color": room.color if room.type == Room.RoomTypes.GROUP else "",
         "member_count": len(members),
         "last_content": last_content or "",
         "last_at": last_at,
@@ -297,6 +300,7 @@ def room_changed_data(room):
         "id": str(room.id),
         "title": room.name,
         "initials": initials(room.name),
+        "color": room.color,
         "member_count": len(members),
         "member_usernames": [m.username for m in members],
     }

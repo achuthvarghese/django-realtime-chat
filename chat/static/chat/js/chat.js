@@ -1508,19 +1508,24 @@
         return words.length ? words[0].slice(0, 2).join("").toUpperCase() : "?";
     }
 
+    const GROUP_COLORS = new Set(["coral", "amber", "lime", "teal", "sky", "indigo", "violet", "rose"]);
     function applyRoomUpdate(data) {
         if (gone) return;
         const title = document.querySelector(".chat-head__title");
         const isGroup = title && !title.dataset.private;
         const initials = data.name ? initialsOf(data.name) : undefined;
+        const headAvatar = document.querySelector(".chat-head .avatar");
         if (isGroup && data.name) {
             title.textContent = data.name;
-            const headAvatar = document.querySelector(".chat-head .avatar");
             if (headAvatar) headAvatar.textContent = initials;
             basePlaceholder = `Message ${data.name}`;
             if (!replyTarget) input.placeholder = basePlaceholder;
             document.querySelector('label[for="message"]').textContent = `Message ${data.name}`;
             document.dispatchEvent(new CustomEvent("relay:base-title", { detail: { title: `${data.name} \u00b7 Relay` } }));
+        }
+        if (isGroup && headAvatar && typeof data.color === "string") {
+            if (GROUP_COLORS.has(data.color)) headAvatar.dataset.color = data.color;
+            else delete headAvatar.dataset.color;
         }
         const count = document.querySelector("[data-member-count]");
         if (count) count.textContent = `${data.member_count} member${data.member_count === 1 ? "" : "s"}`;
