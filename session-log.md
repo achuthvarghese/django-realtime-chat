@@ -12,6 +12,10 @@
   `master`, tag on `master`, then bring `dev` level. Hotfixes are the only
   other PRs into `master`. See `docs/branching.md`. Update all docs, create
   new ones.
+- **Temporary (2026-12-02, until the current phases are completed):** keep
+  `dev` and `master` in sync. After each phase PR merges into `dev`, open a
+  sync PR `dev` → `master` (no tag, no release heading); after the user
+  merges it, fast-forward `dev` to `master`. First one: PR #37.
 - Git identity: the repository owner, the same author as the project's
   existing commits (read it from `git log`; resets on session restart,
   check before committing). No email address in any file.
