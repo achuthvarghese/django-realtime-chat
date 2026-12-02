@@ -170,7 +170,7 @@ def add_members(room, actor, usernames):
     )
     system_message(room, actor, f"{display_name(actor)} added {name_list(users)}")
     announce_room_changed(room)
-    live_rooms.room_added(room, users)
+    live_rooms.room_added(room, users, by=actor)
     live_rooms.room_changed(room, skip=[u.pk for u in users])
     return users
 

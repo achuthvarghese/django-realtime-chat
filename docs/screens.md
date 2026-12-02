@@ -151,6 +151,10 @@ Ask the person who runs this Relay to reset it." See
   (prefixed "You:" when it was yours; a `/me` line reads "* Name text") and its time: clock time today,
   "Yesterday", or a short date. Previews are cut to 60 characters. Times
   update at local midnight and when you come back to the tab.
+- When someone adds you to a chat, a visually hidden status region
+  (`#rooms-status`) tells screen readers: "Maya Rao added you to Design team",
+  or "Maya Rao started a chat with you" for a direct chat. Your own actions
+  aren't announced.
 - Group rooms have round avatars; private rooms square, with a dot that turns
   green while the other person is online.
 - Rooms with unread messages show a count badge and bold text; the browser
@@ -261,6 +265,7 @@ The sheet lists only shortcuts the app has:
 
 ### Open room
 
+- **Back arrow** (phones, under 600px): 44 × 44 px, so it's easy to tap.
 - **Header**: avatar, title, connection status (Connecting…, Live,
   Reconnecting…), then "Online"/"Offline" for a private chat or "N members ·
   N online" for a group, a "… is typing…" indicator, and a **Details** button
@@ -271,9 +276,10 @@ The sheet lists only shortcuts the app has:
   conversation". Messages are grouped one line per
   message. A new sender, a gap of more than 5 minutes or a new day starts a new
   group with the avatar and name; day separators read Today, Yesterday or the
-  date. Times are shown in your local time zone; follow-up times appear on
+  date. A separator keeps its date, so after midnight "Today" becomes
+  "Yesterday" and so on, instead of a second "Today" appearing. Times are shown in your local time zone; follow-up times appear on
   hover. Line breaks are kept. New messages keep the view pinned to the bottom
-  unless you have scrolled up to read. A reply always starts a new group.
+  unless you have scrolled up to read. A reaction keeps the view pinned only when you're right at the bottom, not just near it. A reply always starts a new group.
 - **Action bar**: every text or `/me` message (not group events, not deleted ones)
   has a small bar of actions at its top right, shown on hover or when you
   Tab into it, grouped as React · Reply | Edit · Delete. **React** and
@@ -695,7 +701,7 @@ Never for your own messages and reactions, and never for edits. A group
 notification is titled "Maya Rao mentioned you in Ops" or "Maya Rao replied
 to you in Ops"; a direct one with the sender's name. A newer message in the
 same chat replaces the older notification. Clicking one brings Relay to the
-front and opens the chat. Opening the chat closes its notifications. With
+front and opens the chat. Opening the chat closes its notifications, and so does reading the chat in another tab or on another device. With
 several Relay tabs open, only one of them alerts, and none while any Relay
 tab is visible. At most 10 notifications a minute reach you; the rest are
 dropped (the room list still updates). Past 3 a minute from one person, the
@@ -720,8 +726,8 @@ The frame and rules are in
   slower search (about 0.2 to 0.4 seconds with 140,000 visible messages in
   testing).
 - When a message is deleted, the operating system's notification centre may
-  keep its notification. A tab closes notifications for deletes in the room
-  it has open; deletes in other rooms don't close them.
+  keep its notification. Any open Relay tab closes the notification for a deleted message, whichever room
+  it shows.
 
 ## Username rules
 

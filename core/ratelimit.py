@@ -41,3 +41,8 @@ def record(key, window, now=None):
     recent = [t for t in cache.get(key, []) if now - t < window]
     recent.append(now)
     cache.set(key, recent, timeout=int(window) + 1)
+
+
+def clear(key):
+    """Forget every event counted for `key`."""
+    cache.delete(key)

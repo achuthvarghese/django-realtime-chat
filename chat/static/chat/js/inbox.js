@@ -86,6 +86,23 @@
         }
     }
 
+    // "Maya added you to Design team" for screen readers when someone else
+    // adds you to a chat (the frame's added_by is null for your own).
+    function announceAdded(frame) {
+        const status = document.getElementById("rooms-status");
+        if (!status || typeof frame.added_by !== "string" || !frame.room) return;
+        const title = typeof frame.room.title === "string" ? frame.room.title : "";
+        const text =
+            frame.room.type === "group"
+                ? `${frame.added_by} added you to ${title}`
+                : `${frame.added_by} started a chat with you`;
+        // Clear first so the same text twice is announced twice.
+        status.textContent = "";
+        setTimeout(() => {
+            status.textContent = text;
+        }, 50);
+    }
+
     // Unread badges and the tab title
 
     // A muted chat keeps counting unread (data-unread) but doesn't show it.
@@ -575,6 +592,7 @@
                 removedAt.delete(data.room.id);
                 touch(data.room.id);
                 upsertRoom(data.room, { moveToTop: true });
+                announceAdded(data);
                 // New room-mates: ask for a fresh presence snapshot.
                 ping();
             } else if (data.type === "room_changed") {
@@ -596,8 +614,23 @@
                 } else if (!removedAt.has(data.room.id)) {
                     fetchRoom(data.room.id);
                 }
+            } else if (data.type === "room_read") {
+                // You read this chat in another tab or device: clear its badges.
+                const link = typeof data.room === "string" ? findLink(data.room) : null;
+                if (link && data.room !== openRoom) {
+                    setMentions(link, 0);
+                    setUnread(link, 0);
+                    listChanged();
+                }
+                if (typeof data.room === "string") {
+                    document.dispatchEvent(new CustomEvent("relay:room-read", { detail: { room: data.room } }));
+                }
             } else if (data.type === "room_refresh") {
                 refreshRoom(typeof data.room === "string" ? data.room : data.room?.id);
+                // A message was deleted: notifications.js closes its notification.
+                if (typeof data.deleted === "string") {
+                    document.dispatchEvent(new CustomEvent("relay:message-deleted", { detail: { message: data.deleted } }));
+                }
             } else if (data.type === "rooms_muted") {
                 // You muted or unmuted chats (Details or Settings, any tab).
                 const muted = data.muted === true;

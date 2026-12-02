@@ -26,7 +26,7 @@ from django.db import transaction
 
 from chat import realtime
 from chat.models import Room
-from chat.presenters import room_changed_data, room_summaries_for_users
+from chat.presenters import display_name, room_changed_data, room_summaries_for_users
 
 logger = logging.getLogger(__name__)
 
@@ -57,16 +57,24 @@ def _build_failed(frame_type, room_id):
     logger.warning("Couldn't build %s for room %s", frame_type, room_id, exc_info=True)
 
 
-def _send_added(room_id, users):
+def _send_added(room_id, users, by):
     try:
         summaries = room_summaries_for_users(room_id, users)
     except Exception:
         _build_failed("room_added", room_id)
         return
+    by_name = display_name(by) if by is not None else None
     events = [
         (
             user.pk,
-            {"type": "inbox.room", "frame": "room_added", "room": summaries[user.pk]},
+            {
+                "type": "inbox.room",
+                "frame": "room_added",
+                "room": summaries[user.pk],
+                # Who added them, so the page can announce "Maya added you
+                # to X"; null for the person who did it.
+                "added_by": None if by is None or user.pk == by.pk else by_name,
+            },
         )
         for user in users
         if user.pk in summaries
@@ -88,10 +96,12 @@ def _send_changed(room_id, skip):
     _send_all("room_changed", room_id, events)
 
 
-def room_added(room, users):
+def room_added(room, users, by=None):
+    """`users` gained the room; `by` is the person who started the chat or
+    added them (their own frame says nobody added them)."""
     users = list(users)
     room_id = room.id
-    transaction.on_commit(lambda: _send_added(room_id, users))
+    transaction.on_commit(lambda: _send_added(room_id, users, by))
 
 
 def room_changed(room, skip=()):
@@ -109,11 +119,14 @@ def room_removed(room_id, user_pks):
     transaction.on_commit(lambda: _send_all("room_removed", room_id, events))
 
 
-def room_refresh(room_id, user_pks):
+def room_refresh(room_id, user_pks, deleted=None):
     """A message was edited or deleted, so the room's preview may have
     changed: ask these people's lists to refetch its row. Pass only people
-    who can see the message."""
+    who can see the message. `deleted` is the id of a deleted message, so
+    pages with another room open can close its notification."""
     event = {"type": "inbox.room_refresh", "room": str(room_id)}
+    if deleted is not None:
+        event["deleted"] = str(deleted)
     events = [(pk, event) for pk in user_pks]
     transaction.on_commit(lambda: _send_all("room_refresh", room_id, events))
 

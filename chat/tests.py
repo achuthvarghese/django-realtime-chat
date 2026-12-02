@@ -2308,9 +2308,18 @@ class TestRoomRefresh:
                 await socket.send_json_to(payload)
                 assert (await socket.receive_json_from())["type"] == "message_updated"
         await socket.disconnect()
-        event = {"type": "inbox.room_refresh", "room": str(group.id)}
-        assert sorted(sent) == sorted(
-            [(maya.pk, event), (lee.pk, event), (maya.pk, event), (lee.pk, event)]
+        edited = {"type": "inbox.room_refresh", "room": str(group.id)}
+        # The delete names the message, so other pages can close its
+        # notification (P11c).
+        deleted = {**edited, "deleted": str(message.id)}
+        assert sorted(sent, key=repr) == sorted(
+            [
+                (maya.pk, edited),
+                (lee.pk, edited),
+                (maya.pk, deleted),
+                (lee.pk, deleted),
+            ],
+            key=repr,
         )
 
     async def test_inbox_receives_room_refresh(self, maya, arjun, lee):
@@ -2321,7 +2330,11 @@ class TestRoomRefresh:
         await socket.connect()
         await socket.send_json_to({"type": "delete_message", "id": str(message.id)})
         frame = await next_frame_of_type(inbox, "room_refresh")
-        assert frame == {"type": "room_refresh", "room": str(group.id)}
+        assert frame == {
+            "type": "room_refresh",
+            "room": str(group.id),
+            "deleted": str(message.id),
+        }
         await socket.disconnect()
         await inbox.disconnect()
 

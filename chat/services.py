@@ -70,7 +70,7 @@ def get_or_create_direct_room(user, other):
             name="-".join(names)[:MAX_GROUP_NAME], type=Room.RoomTypes.PRIVATE
         )
         room.members.add(user, other)
-        live_rooms.room_added(room, [user, other])
+        live_rooms.room_added(room, [user, other], by=user)
     return room, True
 
 
@@ -100,7 +100,7 @@ def create_group_room(creator, name, usernames):
         )
         Membership.objects.create(room=room, user=creator, is_admin=True)
         room.members.add(*members)
-        live_rooms.room_added(room, [creator, *members])
+        live_rooms.room_added(room, [creator, *members], by=creator)
     return room
 
 
