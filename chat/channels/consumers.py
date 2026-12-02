@@ -329,7 +329,11 @@ class ChatConsumer(WebsocketConsumer):
             reactions=reactions_for_message(message),
             mention_list=mention_list,
         )
-        live_rooms.room_refresh(self.room.id, visible_to)
+        live_rooms.room_refresh(
+            self.room.id,
+            visible_to,
+            deleted=message.pk if message.deleted_at is not None else None,
+        )
 
     def handle_edit_message(self, payload):
         content = self.clean_content(payload)
@@ -508,7 +512,7 @@ class ChatConsumer(WebsocketConsumer):
         # A busy database (SQLite locked) shouldn't close the socket: the
         # next read frame or page load marks the room read anyway.
         try:
-            presence.mark_read(self.user, self.room)
+            presence.mark_read(self.user, self.room, notify=True)
         except OperationalError as error:
             logger.warning(
                 "Couldn't mark room %s read for user %s (%s)",
@@ -758,7 +762,10 @@ class InboxConsumer(WebsocketConsumer):
 
     def inbox_room(self, event):
         """A room was added to or changed in this user's list."""
-        self.send(text_data=json.dumps({"type": event["frame"], "room": event["room"]}))
+        frame = {"type": event["frame"], "room": event["room"]}
+        if "added_by" in event:
+            frame["added_by"] = event["added_by"]
+        self.send(text_data=json.dumps(frame))
 
     def inbox_room_removed(self, event):
         self.send(text_data=json.dumps({"type": "room_removed", "room": event["room"]}))
@@ -780,9 +787,17 @@ class InboxConsumer(WebsocketConsumer):
             )
         )
 
+    def inbox_room_read(self, event):
+        """This user read the room in another tab or device: clear its
+        badge here too."""
+        self.send(text_data=json.dumps({"type": "room_read", "room": event["room"]}))
+
     def inbox_room_refresh(self, event):
         """A message in the room was edited or deleted: refetch its row."""
-        self.send(text_data=json.dumps({"type": "room_refresh", "room": event["room"]}))
+        frame = {"type": "room_refresh", "room": event["room"]}
+        if event.get("deleted"):
+            frame["deleted"] = event["deleted"]
+        self.send(text_data=json.dumps(frame))
 
     def inbox_message(self, event):
         """New message in one of this user's rooms: their capped counts for

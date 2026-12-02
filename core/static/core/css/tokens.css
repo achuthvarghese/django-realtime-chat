@@ -84,7 +84,8 @@
 }
 :root[data-palette="slate"] {
     --chrome: #1c2430; --chrome-fg: #c0c8d4; --chrome-raised: #2c3747;
-    --accent: #3d7bff; --on-accent: #ffffff; --mine: #22c3a6; --on-mine: #0b1b17;
+    /* Dark text on the blue accent: white was 3.84:1 on 10 px badges (P11c). */
+    --accent: #3d7bff; --on-accent: #0b1424; --mine: #22c3a6; --on-mine: #0b1b17;
 }
 :root[data-palette="plum"] {
     --chrome: #2a1630; --chrome-fg: #d9c5dd; --chrome-raised: #432549;
@@ -96,7 +97,10 @@
 }
 :root[data-palette="paper"] {
     --chrome: #eceef2; --chrome-fg: #444955; --chrome-strong: #16181d; --chrome-raised: #dde0e7;
-    --accent: #e5484d; --on-accent: #ffffff; --mine: #2f6fde; --on-mine: #ffffff;
+    /* #cf2e33: white badge text 5.13:1 (#e5484d was 3.91:1). Room list
+     * previews and times are less faded on the light chrome (P11c). */
+    --accent: #cf2e33; --on-accent: #ffffff; --mine: #2f6fde; --on-mine: #ffffff;
+    --preview-opacity: 0.9; --time-opacity: 0.9;
 }
 
 /* Dark mode: explicit, or system preference when mode is "system" */

@@ -129,6 +129,11 @@
         const id = event.detail && event.detail.message;
         if (id !== undefined && id !== null) closeMessage(id);
     });
+    // inbox.js: you read this chat on another tab or device.
+    document.addEventListener("relay:room-read", (event) => {
+        const room = event.detail && event.detail.room;
+        if (typeof room === "string") closeRoom(room, { broadcast: false });
+    });
     // chat.js: the open room went away; clicking its notifications opens it again.
     document.addEventListener("relay:room-removed", (event) => {
         if (event.detail && event.detail.room === openRoom) openRoom = null;

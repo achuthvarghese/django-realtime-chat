@@ -40,6 +40,24 @@
         return dayFormat.format(date);
     }
 
+    // Day dividers keep their message's date (data-date), so after midnight
+    // "Today" becomes "Yesterday" (and so on) instead of a second "Today"
+    // appearing below it. Checked every minute, when the tab shows again
+    // and before each new row.
+    let today = dayKey(new Date());
+    function relabelDays() {
+        const now = dayKey(new Date());
+        if (now === today) return;
+        today = now;
+        for (const divider of document.querySelectorAll(".transcript__day[data-date]")) {
+            divider.textContent = dayLabel(new Date(divider.dataset.date));
+        }
+    }
+    setInterval(relabelDays, 60000);
+    document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") relabelDays();
+    });
+
     // Room list search. inbox.js owns the rows and fires relay:rooms-changed
     // whenever it adds, removes or changes one, so the filter is re-applied.
 
@@ -103,6 +121,7 @@
     let loadingOlder = false;
 
     const nearBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 120;
+    const atBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 4;
     const scrollToEnd = () => { scroller.scrollTop = scroller.scrollHeight; };
     const speaker = (data) => (data.user === me ? "You" : data.name || data.user);
 
@@ -458,9 +477,11 @@
         const prevDate = prev ? new Date(prev.created_at) : null;
         const mine = data.user === me;
 
+        relabelDays();
         if (!prev || dayKey(prevDate) !== dayKey(date)) {
             const day = document.createElement("span");
             day.className = "transcript__day";
+            day.dataset.date = data.created_at;
             day.textContent = dayLabel(date);
             nodes.push(day);
             prev = null;
@@ -769,12 +790,14 @@
     }
 
     // Chips can add or remove a line. Keep what you're reading where it is:
-    // the newest message if you were at the bottom, else the first row in
-    // view (browsers without scroll anchoring would let it jump).
+    // the newest message if you were right at the bottom, else the first
+    // row in view (browsers without scroll anchoring would let it jump).
+    // "Near" the bottom (120 px, used for new messages) isn't enough here: a
+    // reaction shouldn't pull you down past what you're reading.
     function redrawReactions(id) {
         const row = rowFor(id);
         if (!row) return;
-        if (nearBottom()) {
+        if (atBottom()) {
             updateReactions(row);
             scrollToEnd();
             return;

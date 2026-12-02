@@ -65,8 +65,8 @@
 .room-link__text { display: flex; flex-direction: column; min-width: 0; }
 .room-link__title, .room-link__preview { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .room-link__title { font-size: var(--text-sm); font-weight: 600; color: var(--chrome-strong); }
-.room-link__preview { font-size: var(--text-xs); opacity: 0.75; }
-.room-link__time { font-family: var(--font-mono); font-size: 10px; opacity: 0.7; align-self: start; padding-top: 3px; }
+.room-link__preview { font-size: var(--text-xs); opacity: var(--preview-opacity, 0.75); }
+.room-link__time { font-family: var(--font-mono); font-size: 10px; opacity: var(--time-opacity, 0.7); align-self: start; padding-top: 3px; }
 
 .chat-side__me {
     display: flex;
@@ -435,7 +435,8 @@
     .account-menu__chevron { display: block; }
 
     .chat-head { padding: var(--space-2); gap: var(--space-2); }
-    .chat-head__back { display: inline-flex; }
+    /* 44 px touch target on phones (P11c). */
+    .chat-head__back { display: inline-flex; width: 44px; height: 44px; min-width: 44px; }
     .chat .composer { margin: 0 var(--space-2) max(var(--space-2), env(safe-area-inset-bottom, 0px)); }
 }
 

@@ -161,6 +161,7 @@ def login_verify(request):
             else:
                 used = _check_second_factor(user, form.cleaned_data["code"])
                 if used is not None:
+                    throttle.clear_account(user.username, TWO_FA_SCOPE)
                     request.session.pop(PENDING_KEY, None)
                     login(request, user, backend=MODEL_BACKEND)
                     if used == "recovery":
@@ -441,6 +442,7 @@ def totp_confirm(request):
             status = 429
         elif confirmed := _confirm_with_codes(request.user, form.cleaned_data["code"]):
             _, codes = confirmed
+            throttle.clear_account(request.user.username, TWO_FA_SCOPE)
             message = "Authenticator app turned on. Other devices were signed out."
             if codes:
                 request.session[NEW_CODES_KEY] = {"codes": codes, "at": time.time()}
@@ -477,6 +479,7 @@ def totp_disable(request):
             form.add_error(None, TOO_MANY)
             status = 429
         elif _check_second_factor(request.user, form.cleaned_data["code"]):
+            throttle.clear_account(request.user.username, TWO_FA_SCOPE)
             totp.disable(request.user)
             _sign_out_others(request)
             messages.success(

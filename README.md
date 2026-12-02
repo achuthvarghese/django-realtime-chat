@@ -56,7 +56,7 @@ when the speaker changes.
 | --- | --- |
 | ![Home page](./docs/images/home.png) | ![Create account](./docs/images/signup.png) |
 | ![Slate palette in dark mode](./docs/images/chat-dark-slate.png) | ![New chat dialog](./docs/images/new-chat.png) |
-| ![Settings](./docs/images/settings.png) | <img src="./docs/images/phone-chat.png" alt="Chat on a phone" width="45%"> <img src="./docs/images/phone-list.png" alt="Chat list on a phone" width="45%"> |
+| ![Settings → Security](./docs/images/settings.png) | <img src="./docs/images/phone-chat.png" alt="Chat on a phone" width="45%"> <img src="./docs/images/phone-list.png" alt="Chat list on a phone" width="45%"> |
 
 ## Quick start
 

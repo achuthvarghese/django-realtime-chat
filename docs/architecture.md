@@ -53,7 +53,7 @@ Inside `chat`, each module has one job:
 | `mentions.py` | Mentions: find the members a text names (`find_mentions`), make a message's `Mention` rows match (`sync_mentions`) and remove them on delete (`clear_mentions`); rows record the text, and every "for you" reader filters by `visible_for` |
 | `notifications.py` | Browser notifications: who is notified about a new message (`for_new_message`) or an added reaction (`for_reaction`), the title and body (100-character excerpt, or a fixed phrase with **Show message text** off), the rate limits, and sending `inbox.notify` to each recipient's inbox after commit. See [Notifications](#notifications) |
 | `presenters.py` | Turn rooms and messages into plain data for templates, JSON and sockets, including every message's `reactions` and `mentions` lists and each room's `muted` flag |
-| `presence.py` | Online status (`Connection`), and unread and mention counts (`ReadState`) |
+| `presence.py` | Online status (`Connection`), and unread and mention counts (`ReadState`), and `mark_read`, which tells your other tabs (`room_read`) when it newly read messages |
 | `views.py` | HTTP: chat page, people search, message search (`search`), start chats, history pages, Details panel, group actions, mute |
 | `channels/consumers.py` | WebSockets: `ChatConsumer` (one room) and `InboxConsumer` (everything else) |
 
@@ -391,7 +391,7 @@ steps, SHA-1). `account/totp.py` holds the logic; the data is described in
   from the app. If the user has no recovery codes, a set is made then.
   Turning it on or off signs out the other devices.
 - **Limits.** Second-step codes, and codes checked when turning the app on or
-  off, share the `2fa` counters (see [Rate limits](#rate-limits)).
+  off, share the `2fa` counters (see [Rate limits](#rate-limits)). A correct code clears the account's `2fa:user:` count (`throttle.clear_account`); the per-address count stays, so guessing across accounts is still capped.
 - **Admin.** The admin sign-in goes through the same two steps
   (`account/admin.py: admin_login` redirects to the site sign-in). Superusers can
   remove a user's app with the "Remove authenticator app" action, and the user

@@ -40,6 +40,7 @@ RELAY_TEST_REDIS_URL=redis://localhost:6379/0 pytest
 | `chat/test_palette.py` | Message search, `/me` action messages, delete for everyone with Clear history, and the `/chat/?room=&message=` jump parameter, listed below |
 | `chat/test_mute.py` | Mute and Settings → Notifications, listed below |
 | `chat/test_notifications.py` | Browser notifications, listed below |
+| `chat/test_polish.py` | Phase 11c: `room_read` and `mark_read` (`TestRoomRead`, `TestRoomReadFrame`), `added_by` on `room_added` (`TestAddedBy`), and a correct 2FA code clearing the account's failures (`TestTwoFactorCountersClear`) |
 | `chat/tests.py` | Chat view access, room list order and previews, history limit, initials, WebSocket auth, membership, message handling, broadcast shape, people search, direct and group creation, history paging, edit and delete, unread counts, presence, typing, the inbox socket, the chat page query budget, group rules and actions, removal over sockets, the group admin migration, room summaries, live room-list frames (added, renamed, removed, left, deleted), the live-room fixes, replies, reactions and mentions listed below |
 
 `core/test_production.py` (deployment and limits):
@@ -72,7 +73,7 @@ New in `chat/tests.py` for the live-room fixes:
 | `TestPingRefreshesContacts` | A `ping` returns a snapshot that includes new room-mates |
 | `TestRefusedSocketFrames`, `TestStaleRoomSocket` | A refused room socket ignores frames; a socket whose membership ended without the revoke reaching it gets no message text or room updates; a removal between joining the group and the membership check is caught |
 | `TestRoomEventsAfterCommit` | Group room events go out after commit, in order, never on rollback; failures logged; `room_updated` only to current members |
-| `TestRoomRefresh` | `room_refresh` inbox frames after edits and deletes, only to people who can see the message |
+| `TestRoomRefresh` | `room_refresh` inbox frames after edits and deletes (with the `deleted` id on a delete), only to people who can see the message |
 | `TestChatPageRace` | Removed between the chat page's two queries: redirect with the notice |
 | `TestBusyDatabase` | SQLite waits for locks; a locked database while marking read doesn't close the socket |
 | `TestLeaveNotice` | "You left <group>." is queued on the JSON and redirect leave paths, and no other JSON action queues a notice |

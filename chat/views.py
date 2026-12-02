@@ -146,7 +146,7 @@ def chat(request):
             # Unknown, deleted and forbidden rooms look the same.
             messages.info(request, ROOM_UNAVAILABLE)
             return redirect("chat:chat")
-        presence.mark_read(request.user, room)
+        presence.mark_read(request.user, room, notify=True)
         # A search result opens ?room=<id>&message=<id>: the page scrolls to
         # the message. Only a well-formed id is passed on.
         try:
