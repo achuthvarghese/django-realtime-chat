@@ -7,10 +7,21 @@ processes, whose rows simply go stale.
 """
 
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta
+from datetime import timezone as dt_timezone
 
 from django.contrib.auth import get_user_model
-from django.db.models import Count, F, OuterRef, Q, Subquery
+from django.db.models import (
+    Count,
+    Exists,
+    F,
+    IntegerField,
+    OuterRef,
+    Q,
+    Subquery,
+    Value,
+)
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from chat import realtime
@@ -108,7 +119,12 @@ def mark_read(user, room, when=None, notify=False):
         return
     try:
         realtime.send_to_inbox(
-            user.pk, {"type": "inbox.room_read", "room": str(room.pk)}
+            user.pk,
+            {
+                "type": "inbox.room_read",
+                "room": str(room.pk),
+                "read_at": when.isoformat(),
+            },
         )
     except Exception as error:
         logger.warning(
@@ -202,3 +218,77 @@ def room_counts(user, room_id, group):
             .count()
         )
     return n, m
+
+
+class _CappedCount(Subquery):
+    """COUNT(*) of a (correlated) subquery's rows, which should be sliced
+    to COUNT_CAP so the count stops there."""
+
+    template = "(SELECT COUNT(*) FROM (%(subquery)s) AS capped)"
+    output_field = IntegerField()
+
+
+def room_counts_for_users(room_id, user_pks, group):
+    """{user pk: (unread, mentions)} for one room seen by many people, each
+    equal to room_counts(user, room_id, group). Used when a message goes
+    out to every member and when many people are added at once.
+
+    One query, however many people or messages: for each person a count of
+    their unread rows that stops at COUNT_CAP (like room_counts), so a
+    long history or a member who never opened the room costs no more than
+    COUNT_CAP rows each."""
+    user_pks = list(dict.fromkeys(user_pks))
+    if not user_pks:
+        return {}
+    epoch = datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
+    read_at = Coalesce(
+        Subquery(
+            ReadState.objects.filter(
+                room_id=room_id, user_id=OuterRef(OuterRef("pk"))
+            ).values("last_read_at")[:1]
+        ),
+        Value(epoch),
+    )
+    unread = (
+        Message.objects.filter(
+            room_id=room_id,
+            visible_for=OuterRef("pk"),
+            deleted_at__isnull=True,
+            kind__in=Message.CONVERSATION_KINDS,
+            created_at__gt=read_at,
+        )
+        .exclude(user=OuterRef("pk"))
+        .values("pk")
+    )
+    rows = User.objects.filter(pk__in=user_pks).annotate(
+        n=_CappedCount(unread[:COUNT_CAP])
+    )
+    if group:
+        # A mention of this person, or a reply to a message of theirs that
+        # they can still see.
+        # Row by row: EXISTS on the (message, user) unique index and on the
+        # original's pk, two index probes per unread row.
+        for_you = unread.filter(
+            Q(
+                Exists(
+                    Mention.objects.filter(
+                        message=OuterRef("pk"), user=OuterRef(OuterRef("pk"))
+                    )
+                )
+            )
+            | Q(
+                Exists(
+                    Message.objects.filter(
+                        pk=OuterRef("reply_to_id"),
+                        user=OuterRef(OuterRef("pk")),
+                        visible_for=OuterRef(OuterRef("pk")),
+                    )
+                )
+            )
+        )
+        rows = rows.annotate(m=_CappedCount(for_you[:COUNT_CAP]))
+    else:
+        rows = rows.annotate(m=Value(0))
+    counts = {pk: (0, 0) for pk in user_pks}
+    counts.update({pk: (n, m) for pk, n, m in rows.values_list("pk", "n", "m")})
+    return counts

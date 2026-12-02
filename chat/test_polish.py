@@ -8,7 +8,7 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 
 from chat import presence
-from chat.models import Message
+from chat.models import Message, ReadState
 from chat.tests import (  # noqa: F401 (fixtures)
     arjun,
     group,
@@ -51,9 +51,14 @@ class TestRoomRead:
         say(room, arjun)
         client.force_login(maya)
         client.get(f"/chat/?room={room.id}")
-        assert presence_sends == [
-            (maya.pk, {"type": "inbox.room_read", "room": str(room.id)})
-        ]
+        [(pk, event)] = presence_sends
+        read_at = event.pop("read_at")
+        assert (pk, event) == (
+            maya.pk,
+            {"type": "inbox.room_read", "room": str(room.id)},
+        )
+        state = ReadState.objects.get(user=maya, room=room)
+        assert read_at == state.last_read_at.isoformat()
 
     def test_nothing_unread_sends_nothing(
         self, client, maya, arjun, room, presence_sends
@@ -106,6 +111,7 @@ class TestRoomReadFrame:
         await socket.connect()
         await socket.send_json_to({"type": "read"})
         frame = await next_frame_of_type(mine, "room_read")
+        assert frame.pop("read_at")
         assert frame == {"type": "room_read", "room": str(room.id)}
         while not await theirs.receive_nothing(timeout=0.2):
             assert (await theirs.receive_json_from())["type"] != "room_read"

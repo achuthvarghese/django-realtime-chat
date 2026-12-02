@@ -1,7 +1,7 @@
 """Plain-data views of rooms and messages for templates, JSON and sockets."""
 
 from django.contrib.auth import get_user_model
-from django.db.models import Count, Exists, F, Max, OuterRef, Q, Subquery, Value
+from django.db.models import Exists, OuterRef, Subquery, UUIDField
 
 from chat.mentions import find_mentions
 from chat.models import (
@@ -10,10 +10,9 @@ from chat.models import (
     Message,
     Reaction,
     ReactionEmoji,
-    ReadState,
     Room,
 )
-from chat.presence import COUNT_CAP, unread_and_mentions
+from chat.presence import COUNT_CAP, room_counts_for_users, unread_and_mentions
 
 User = get_user_model()
 
@@ -46,6 +45,13 @@ def room_title(room, viewer):
         if other is not None:
             return display_name(other)
     return room.name
+
+
+def _visible_messages(room):
+    """Conversation messages in `room` that aren't deleted (anyone's view)."""
+    return Message.objects.filter(
+        room=room, deleted_at__isnull=True, kind__in=Message.CONVERSATION_KINDS
+    )
 
 
 def _visible_texts(room, user):
@@ -179,9 +185,11 @@ def room_summaries_for_users(room_id, users):
     aren't members are left out. Each object equals room_summary(user,
     room_id).
 
-    Set-based: a fixed number of queries, each a grouped scan of the room's
-    visibility rows for these people, so the cost doesn't multiply people by
-    room history (adding 40 people to a long-running group stays fast)."""
+    Bounded by the room's newest messages rather than its whole history:
+    the last message each person can see is looked for among the newest
+    COUNT_CAP visible messages first (a person with none there gets a query
+    of their own), and the counts come from room_counts_for_users. Adding
+    40 people to a long-running group stays fast."""
     room = Room.objects.filter(pk=room_id).prefetch_related("members").first()
     if room is None:
         return {}
@@ -189,83 +197,67 @@ def room_summaries_for_users(room_id, users):
     pks = [u.pk for u in users if u.pk in member_pks]
     if not pks:
         return {}
-    seen = Message.visible_for.through.objects.filter(
-        user_id__in=pks,
-        message__room=room_id,
-        message__deleted_at__isnull=True,
-        message__kind__in=Message.CONVERSATION_KINDS,
-    )
 
-    # Newest message time each person can see, then the rows at those times
-    # (only messages that person can see; ties go to the highest id, as in
-    # rooms_for).
-    last_at = dict(
-        seen.values("user_id")
-        .annotate(t=Max("message__created_at"))
-        .values_list("user_id", "t")
+    # Newest message each person can see (ties go to the highest id, as in
+    # rooms_for): first among the room's newest conversation messages...
+    fields = (
+        "message_id",
+        "message__content",
+        "message__created_at",
+        "message__user_id",
+        "message__kind",
+        "message__user__first_name",
+        "message__user__last_name",
+        "message__user__username",
+    )
+    tail = list(
+        _visible_messages(room_id)
+        .order_by("-created_at", "-id")
+        .values_list("pk", flat=True)[:COUNT_CAP]
     )
     latest = {}
-    if last_at:
-        rows = seen.filter(message__created_at__in=set(last_at.values())).values_list(
-            "user_id",
-            "message_id",
-            "message__content",
-            "message__created_at",
-            "message__user_id",
-            "message__kind",
-            "message__user__first_name",
-            "message__user__last_name",
-            "message__user__username",
-        )
-        for user_id, message_id, content, created_at, author_id, *more in rows:
-            if created_at != last_at[user_id]:
-                continue
-            best = latest.get(user_id)
-            if best is None or message_id > best[0]:
-                latest[user_id] = (message_id, content, created_at, author_id, *more)
-
-    # Unread: messages from others after each person's last read (all of
-    # them if they never opened the room), and in groups how many of those
-    # mention that person or reply to one of their messages.
-    reads = dict(
-        ReadState.objects.filter(room=room_id, user_id__in=pks).values_list(
-            "user_id", "last_read_at"
-        )
-    )
-    scope = Q(user_id__in=[pk for pk in pks if pk not in reads])
-    for pk, when in reads.items():
-        scope |= Q(user_id=pk, message__created_at__gt=when)
-    if room.type == Room.RoomTypes.GROUP:
-        for_you = Count(
-            "pk",
-            filter=Q(
-                Exists(
-                    Mention.objects.filter(
-                        message=OuterRef("message_id"), user=OuterRef("user_id")
-                    )
-                )
+    if tail:
+        rows = (
+            Message.visible_for.through.objects.filter(
+                user_id__in=pks, message_id__in=tail
             )
-            | Q(
-                Exists(
-                    # A reply counts only while they can see their original.
-                    Message.objects.filter(
-                        pk=OuterRef("message__reply_to_id"),
-                        user=OuterRef("user_id"),
-                        visible_for=OuterRef("user_id"),
-                    )
-                )
-            ),
+            .order_by("-message__created_at", "-message_id")
+            .values_list("user_id", *fields)
         )
-    else:
-        for_you = Value(0)
-    counts = {
-        user_id: (min(n, COUNT_CAP), min(m, COUNT_CAP))
-        for user_id, n, m in seen.filter(scope)
-        .exclude(message__user_id=F("user_id"))
-        .values("user_id")
-        .annotate(n=Count("pk"), m=for_you)
-        .values_list("user_id", "n", "m")
-    }
+        for user_id, message_id, *more in rows:
+            latest.setdefault(user_id, (message_id, *more))
+    # ...then, for anyone who can't see any of those (cleared history, or
+    # added without it), from their own visibility rows: one query for the
+    # message ids and one for their fields, however many people.
+    missing = [pk for pk in pks if pk not in latest]
+    if missing:
+        theirs = (
+            Message.visible_for.through.objects.filter(
+                user_id=OuterRef("pk"),
+                message__room_id=room_id,
+                message__deleted_at__isnull=True,
+                message__kind__in=Message.CONVERSATION_KINDS,
+            )
+            .order_by("-message__created_at", "-message_id")
+            .values("message_id")[:1]
+        )
+        last_ids = dict(
+            User.objects.filter(pk__in=missing)
+            .annotate(last_id=Subquery(theirs, output_field=UUIDField()))
+            .filter(last_id__isnull=False)
+            .values_list("pk", "last_id")
+        )
+        if last_ids:
+            rows = {
+                row[0]: row
+                for row in Message.objects.filter(pk__in=last_ids.values()).values_list(
+                    "pk", *(f.removeprefix("message__") for f in fields[1:])
+                )
+            }
+            for pk, message_id in last_ids.items():
+                latest[pk] = rows[message_id]
+
+    counts = room_counts_for_users(room_id, pks, room.type == Room.RoomTypes.GROUP)
 
     summaries = {}
     viewers = User.objects.filter(pk__in=pks).annotate(

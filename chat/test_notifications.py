@@ -1,6 +1,8 @@
 """Browser notifications (P10d): who is notified, what the frame says, rate
 limits, reactions, edits, and the socket path end to end."""
 
+from contextlib import contextmanager
+
 import pytest
 from channels.db import database_sync_to_async
 from django.contrib.auth import get_user_model
@@ -21,6 +23,23 @@ from chat.tests import (  # noqa: F401 (fixtures)
 )
 
 User = get_user_model()
+
+
+@contextmanager
+def inbox_sends(record=None):
+    """Patch the batched inbox send in chat.notifications; yields a mock
+    called once per (user pk, event), in order."""
+    from unittest import mock
+
+    sent = mock.Mock(side_effect=record)
+
+    def fan_out(events, layer=None):
+        for pk, event in events:
+            sent(pk, event)
+        return 0
+
+    with mock.patch("chat.notifications.realtime.send_to_inboxes", fan_out):
+        yield sent
 
 
 def say(room, user, text, reply_to=None, visible=None):
@@ -319,7 +338,7 @@ class TestReactionHook:
         from chat.reactions import set_reaction
 
         message = say(room, arjun, "q")
-        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+        with inbox_sends() as sent:
             with django_capture_on_commit_callbacks(execute=True):
                 set_reaction(maya, room, str(message.id), "heart", True)
             assert [c.args[0] for c in sent.call_args_list] == [arjun.pk]
@@ -343,7 +362,7 @@ class TestReactionQueries:
         from chat.reactions import set_reaction
 
         message = say(group, arjun, "q")
-        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+        with inbox_sends() as sent:
             with CaptureQueriesContext(connection) as ctx:
                 with django_capture_on_commit_callbacks(execute=True):
                     set_reaction(maya, group, str(message.id), "heart", True)
@@ -393,7 +412,7 @@ class TestReactionToggleLoop:
         message = say(room, arjun, "q")
         dm = Room.objects.create(name="arjun-lee", type=Room.RoomTypes.PRIVATE)
         dm.members.add(arjun, lee)
-        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+        with inbox_sends() as sent:
             with django_capture_on_commit_callbacks(execute=True):
                 for _ in range(8):
                     set_reaction(maya, room, str(message.id), "heart", True)
@@ -418,7 +437,7 @@ class TestRateLimit:
 
         payload = {"kind": "direct", "room": "r"}
         senders = make_users_pks(11)
-        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+        with inbox_sends() as sent:
             for sender in senders:
                 notifications.send([(arjun.pk, payload)], sender)
             notifications.send([(maya.pk, payload)], senders[0])
@@ -429,7 +448,7 @@ class TestRateLimit:
         from unittest import mock
 
         payload = {"kind": "direct", "room": "r"}
-        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+        with inbox_sends() as sent:
             for _ in range(10):
                 notifications.send([(arjun.pk, payload)], maya.pk)
             notifications.send([(arjun.pk, payload)], lee.pk)
@@ -442,7 +461,7 @@ class TestRateLimit:
         from unittest import mock
 
         payload = {"kind": "direct", "room": "r", "body": "x"}
-        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+        with inbox_sends() as sent:
             for _ in range(4):
                 notifications.send([(arjun.pk, payload)], maya.pk)
         frames = [c.args[1]["data"] for c in sent.call_args_list]
@@ -458,7 +477,7 @@ class TestRateLimit:
 
         payload = {"kind": "direct", "room": "r"}
         senders = make_users_pks(9)
-        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+        with inbox_sends() as sent:
             for _ in range(20):  # 3 alerts, 17 silent
                 notifications.send([(arjun.pk, payload)], maya.pk)
             for sender in senders:  # 7 more alerts fit the 10; 2 dropped
@@ -472,7 +491,7 @@ class TestRateLimit:
 
         payload = {"kind": "direct", "room": "r"}
         senders = make_users_pks(11)
-        with mock.patch("chat.notifications.realtime.send_to_inbox") as sent:
+        with inbox_sends() as sent:
             for sender in senders:
                 notifications.send([(arjun.pk, payload)], sender)
         assert sent.call_count == 10
@@ -483,7 +502,7 @@ class TestRateLimit:
         payload = {"kind": "direct", "room": "r"}
         from unittest import mock
 
-        with mock.patch("chat.notifications.realtime.send_to_inbox"):
+        with inbox_sends():
             for _ in range(10):
                 notifications.send([(arjun.pk, payload)], maya.pk)
         assert len(cache.get(f"notify:{arjun.pk}")) == notifications.SENDER_LIMIT
@@ -498,18 +517,21 @@ class TestRateLimit:
     def test_failed_send_is_logged_and_skipped(self, maya, arjun, caplog):
         from unittest import mock
 
+        from chat.realtime import inbox_group
+
         payload = {"kind": "direct", "room": "r"}
         calls = []
 
-        def flaky(pk, event):
-            calls.append(pk)
-            if pk == maya.pk:
+        async def flaky(group, event):
+            calls.append(group)
+            if group == inbox_group(maya.pk):
                 raise RuntimeError("down")
 
-        with mock.patch("chat.notifications.realtime.send_to_inbox", flaky):
+        layer = mock.Mock(group_send=flaky)
+        with mock.patch("chat.realtime.get_channel_layer", return_value=layer):
             notifications.send([(maya.pk, payload), (arjun.pk, payload)], 0)
-        assert calls == [maya.pk, arjun.pk]
-        assert "Couldn't send a direct notification" in caplog.text
+        assert calls == [inbox_group(maya.pk), inbox_group(arjun.pk)]
+        assert "Couldn't send inbox.notify to user" in caplog.text
 
 
 async def notify_frames(inbox):
@@ -601,10 +623,7 @@ class TestSaveMessageQueryBudget:
         consumer.channel_layer = mock.Mock(group_send=mock.AsyncMock())
         consumer.send = mock.Mock()
         sent = []
-        with mock.patch(
-            "chat.notifications.realtime.send_to_inbox",
-            side_effect=lambda pk, event: sent.append(pk),
-        ):
+        with inbox_sends(lambda pk, event: sent.append(pk)):
             with CaptureQueriesContext(connection) as ctx:
                 with self.on_commit(execute=True):
                     consumer.handle_save_message({"message": text})

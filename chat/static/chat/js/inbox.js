@@ -413,10 +413,30 @@
         return true;
     }
 
+    // The counts in room_activity are worked out when each message is
+    // sent, by the sender's server thread, so they can arrive out of order
+    // or after you read that chat in another tab. Per room, remember when
+    // you last read it (room_read) and the newest message whose counts were
+    // applied; counts from a message sent before either are skipped (the
+    // row still moves and shows the preview).
+    const readUpTo = new Map(); // room id -> ms
+    const countedUpTo = new Map(); // room id -> ms
+    function staleCounts(roomId, message) {
+        const sent = Date.parse(message && message.created_at);
+        if (Number.isNaN(sent)) return false;
+        const read = readUpTo.get(roomId);
+        const counted = countedUpTo.get(roomId);
+        if ((read !== undefined && sent <= read) || (counted !== undefined && sent < counted)) return true;
+        countedUpTo.set(roomId, sent);
+        return false;
+    }
+
     function onActivity(event) {
         if (event.room === openRoom && findLink(event.room)) return; // the room socket handles it
-        const mentions = typeof event.mentions === "number" ? event.mentions : null;
-        if (!showMessage(event.room, event.message, { unread: event.unread, mentions })) {
+        const stale = staleCounts(event.room, event.message);
+        const mentions = !stale && typeof event.mentions === "number" ? event.mentions : null;
+        const unread = stale ? null : event.unread;
+        if (!showMessage(event.room, event.message, { unread, mentions })) {
             // Missed the room_added frame (e.g. while reconnecting): fetch the row.
             fetchRoom(event.room, { activity: event });
         }
@@ -456,8 +476,9 @@
                 upsertRoom(room, { moveToTop: moveToTop || !findLink(room.id), startedAt });
                 const later = pending.get(roomId).activity;
                 if (later) {
-                    const mentions = typeof later.mentions === "number" ? later.mentions : null;
-                    showMessage(roomId, later.message, { unread: later.unread, mentions });
+                    const stale = staleCounts(roomId, later.message);
+                    const mentions = !stale && typeof later.mentions === "number" ? later.mentions : null;
+                    showMessage(roomId, later.message, { unread: stale ? null : later.unread, mentions });
                 }
             }
         } catch (error) {
@@ -617,6 +638,10 @@
             } else if (data.type === "room_read") {
                 // You read this chat in another tab or device: clear its badges.
                 const link = typeof data.room === "string" ? findLink(data.room) : null;
+                const readAt = Date.parse(data.read_at);
+                if (typeof data.room === "string" && !Number.isNaN(readAt)) {
+                    readUpTo.set(data.room, Math.max(readAt, readUpTo.get(data.room) || 0));
+                }
                 if (link && data.room !== openRoom) {
                     setMentions(link, 0);
                     setUnread(link, 0);

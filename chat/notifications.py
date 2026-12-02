@@ -226,39 +226,41 @@ def for_reaction(message, reactor, emoji, room=None, audience=None):
     return [(author_pk, payload)]
 
 
-def _mode(user_pk, sender_pk):
-    """How to send one notification: "alert", "silent" (over this sender's
-    cap: the client updates its notification for the tag without alerting,
-    so a fast conversation doesn't leave old text showing) or None (over
-    the recipient's overall limit: dropped). Silent frames neither check
-    nor use the overall budget."""
-    if not ratelimit.hit(f"notify:{user_pk}:{sender_pk}", SENDER_LIMIT, NOTIFY_WINDOW):
-        return "silent"
-    if not ratelimit.hit(f"notify:{user_pk}", NOTIFY_LIMIT, NOTIFY_WINDOW):
-        return None
-    return "alert"
+def _modes(user_pks, sender_pk):
+    """How to send one notification to each of `user_pks`: "alert",
+    "silent" (over this sender's cap: the client updates its notification
+    for the tag without alerting, so a fast conversation doesn't leave old
+    text showing) or None (over the recipient's overall limit: dropped).
+    Silent frames neither check nor use the overall budget. Two batched
+    rounds of cache calls, however many recipients."""
+    under_sender_cap = ratelimit.hit_many(
+        (f"notify:{pk}:{sender_pk}", SENDER_LIMIT, NOTIFY_WINDOW) for pk in user_pks
+    )
+    loud = [i for i, ok in enumerate(under_sender_cap) if ok]
+    under_overall = ratelimit.hit_many(
+        (f"notify:{user_pks[i]}", NOTIFY_LIMIT, NOTIFY_WINDOW) for i in loud
+    )
+    modes = ["silent"] * len(user_pks)
+    for i, ok in zip(loud, under_overall):
+        modes[i] = "alert" if ok else None
+    return modes
 
 
 def send(notifications, sender_pk):
     """Send each (user pk, payload) from `sender_pk` to that user's inbox
     sockets, within their rate limits. Each frame gets a fresh `nid` (the
-    tabs use it to agree which one shows it) and `silent`. A failed send is
-    logged and skipped."""
-    for user_pk, payload in notifications:
-        mode = _mode(user_pk, sender_pk)
+    tabs use it to agree which one shows it) and `silent`. The rate limits
+    are checked in one batch and the frames go out together; a failed send
+    is logged and skipped."""
+    notifications = list(notifications)
+    modes = _modes([pk for pk, _payload in notifications], sender_pk)
+    events = []
+    for (user_pk, payload), mode in zip(notifications, modes):
         if mode is None:
             continue
         payload = {**payload, "nid": uuid.uuid4().hex, "silent": mode == "silent"}
-        try:
-            realtime.send_to_inbox(user_pk, {"type": "inbox.notify", "data": payload})
-        except Exception as error:
-            logger.warning(
-                "Couldn't send a %s notification for room %s to user %s (%s)",
-                payload["kind"],
-                payload["room"],
-                user_pk,
-                type(error).__name__,
-            )
+        events.append((user_pk, {"type": "inbox.notify", "data": payload}))
+    realtime.send_to_inboxes(events)
 
 
 def _safely(build, sender_pk, what, room_id):

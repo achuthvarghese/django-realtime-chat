@@ -41,6 +41,7 @@ RELAY_TEST_REDIS_URL=redis://localhost:6379/0 pytest
 | `chat/test_mute.py` | Mute and Settings → Notifications, listed below |
 | `chat/test_notifications.py` | Browser notifications, listed below |
 | `chat/test_polish.py` | Phase 11c: `room_read` and `mark_read` (`TestRoomRead`, `TestRoomReadFrame`), `added_by` on `room_added` (`TestAddedBy`), and a correct 2FA code clearing the account's failures (`TestTwoFactorCountersClear`) |
+| `chat/test_fanout.py` | Faster fan-out: per-member counts in one query, the inbox event's `counts`, batched inbox sends and rate limits, and the bounded room summaries, listed below |
 | `chat/tests.py` | Chat view access, room list order and previews, history limit, initials, WebSocket auth, membership, message handling, broadcast shape, people search, direct and group creation, history paging, edit and delete, unread counts, presence, typing, the inbox socket, the chat page query budget, group rules and actions, removal over sockets, the group admin migration, room summaries, live room-list frames (added, renamed, removed, left, deleted), the live-room fixes, replies, reactions and mentions listed below |
 
 `core/test_production.py` (deployment and limits):
@@ -112,7 +113,7 @@ New in `chat/tests.py` for mentions:
 | `TestMentionsInHistory` | History and the initial page carry `mentions`; none on deleted messages; history takes three queries per page however many mentions (`CaptureQueriesContext`); the page's `room-member-list` is sorted by name |
 | `TestMentionCounts` | Mentions and replies to you count, a reply that mentions you counts once; your own and hidden messages don't; direct chats are always 0; reading clears the count; the summaries endpoint and `room_summaries_for_users` agree; no extra query, and query counts stay flat for `rooms_for` and `room_summaries_for_users` |
 | `TestMentionCountsRound2` | Unread and mention counts stop at 100 everywhere; the grouped counts match `room_counts` room by room in a mixed scenario; a reply counts only while you can see your original |
-| `TestMentionInboxFrames` | `room_activity` `for_you` and `mentions` per recipient (`"mention"`, `"reply"`, `null` for the sender); direct chats are never for you; `inbox_message` takes three queries and never reads the room |
+| `TestMentionInboxFrames` | `room_activity` `for_you` and `mentions` per recipient (`"mention"`, `"reply"`, `null` for the sender); direct chats are never for you; `inbox_message` takes three queries and never reads the room when the event has no `counts` (see `TestInboxEventCarriesCounts`) |
 | `TestMentionSocketsRound2` | A reply to an original you cleared isn't for you; **Clear history** keeps mention rows (the author's view doesn't change) but they stop counting for you; an edit racing a delete changes nothing |
 | `TestMentionMigration` | `chat/0007_mention` applies and reverses |
 
@@ -157,6 +158,18 @@ around each test, since the rate limits live there):
 
 `chat/tests.py: TestReactionSockets` now expects the `notify` frames
 (`direct`, then `reaction`) on the inbox socket.
+
+`chat/test_fanout.py` (faster fan-out):
+
+| Class | Covers |
+| --- | --- |
+| `TestRoomCountsForUsers` | `room_counts_for_users` matches `room_counts` for each person; counts stop at the cap; direct chats have no mentions; one query however many people or messages |
+| `TestRoomSummariesForUsers` | `room_summaries_for_users` matches `room_summary` for each viewer, with cleared history |
+| `TestInboxEventCarriesCounts` | The inbox handler runs no queries when the event has `counts` |
+| `TestSendToInboxes` | One event-loop hop, order kept, a failed send is logged and skipped |
+| `TestHitMany` | Same answers as `hit` one key at a time; one `get_many` and one `set_many` |
+| `TestNotificationRateLimitsBatched` | 49 recipients cost four cache calls |
+| `TestModesKeepOrder` | A recipient listed twice counts in order |
 
 `TestReplyMigration` now migrates back to the latest schema when it's done,
 so later tests see every table.

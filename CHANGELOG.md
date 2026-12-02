@@ -19,6 +19,33 @@ with [Keyboard shortcuts](./docs/screens.md#keyboard-shortcuts) and
   the sidebar, the chat header, the command palette and the muted list.
 - `Room.color` (migration `chat/0010_room_color`, no data change), a `color`
   key in room JSON and frames, and the `color` action of the group endpoint.
+- `room_read` inbox frame carries `read_at`, the time the room was marked read.
+- Tests in `chat/test_fanout.py`.
+
+### Changed
+Faster fan-out: a new message costs far fewer database queries and inbox
+sends run together. Start with
+[Inbox socket](./docs/websocket-protocol.md#inbox-socket) and
+[Scaling notes](./docs/architecture.md#scaling-notes).
+
+- Each member's unread and mention counts for a new message come from one
+  query (`presence.room_counts_for_users`), and go in their `inbox.message`
+  event as `counts`. Inbox sockets no longer query per message. Frame shapes
+  are unchanged.
+- The room list skips counts from a `room_activity` for a message sent at or
+  before the last `read_at` of that room, or older than the last message whose
+  counts it applied, since counts can arrive out of order.
+- Inbox sends for a message go out together (`realtime.send_to_inboxes`), and
+  notification rate limits are checked in two batched rounds
+  (`core/ratelimit.py: hit_many`).
+- `room_summaries_for_users` is bounded by the room's newest messages, with a
+  set-based fallback.
+- Measured with 50 members, 5,000 messages, 2 tabs each and real Redis: DB
+  queries per message 305 to 8; send to last frame 460 to 230 ms (plain) and
+  724 to 264 ms (@all, 49 recipients); rate-limit cache calls 198 to 4;
+  `room_summaries_for_users` 860 to 67 ms. The first room frame now arrives
+  about 60 ms later (131 vs 71 ms). Async inbox and room delivery is a
+  follow-up.
 
 ## Phase 11c: polish backlog
 
