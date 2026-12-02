@@ -13,6 +13,7 @@ from datetime import timezone as dt_timezone
 from django.contrib.auth import get_user_model
 from django.db.models import (
     Count,
+    Exists,
     F,
     IntegerField,
     OuterRef,
@@ -265,17 +266,24 @@ def room_counts_for_users(room_id, user_pks, group):
     if group:
         # A mention of this person, or a reply to a message of theirs that
         # they can still see.
+        # Row by row: EXISTS on the (message, user) unique index and on the
+        # original's pk, two index probes per unread row.
         for_you = unread.filter(
             Q(
-                pk__in=Mention.objects.filter(user=OuterRef(OuterRef("pk"))).values(
-                    "message_id"
+                Exists(
+                    Mention.objects.filter(
+                        message=OuterRef("pk"), user=OuterRef(OuterRef("pk"))
+                    )
                 )
             )
             | Q(
-                reply_to__in=Message.objects.filter(
-                    user=OuterRef(OuterRef("pk")),
-                    visible_for=OuterRef(OuterRef("pk")),
-                ).values("pk")
+                Exists(
+                    Message.objects.filter(
+                        pk=OuterRef("reply_to_id"),
+                        user=OuterRef(OuterRef("pk")),
+                        visible_for=OuterRef(OuterRef("pk")),
+                    )
+                )
             )
         )
         rows = rows.annotate(m=_CappedCount(for_you[:COUNT_CAP]))
