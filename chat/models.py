@@ -11,9 +11,16 @@ User = get_user_model()
 class Message(models.Model):
     class Kinds(models.TextChoices):
         TEXT = "text", "Text"
+        # "/me waves": a text message shown as "* Name waves". Behaves like
+        # text everywhere (mentions, reactions, edit, delete, unread), but
+        # can't be a reply.
+        ACTION = "action", "Action"
         # Group events ("Maya added Lee"); written by the server, never edited,
         # never counted as unread.
         SYSTEM = "system", "System"
+
+    # Kinds people write and read; everything except SYSTEM events.
+    CONVERSATION_KINDS = (Kinds.TEXT, Kinds.ACTION)
 
     id = models.UUIDField(
         primary_key=True, default=uuid.uuid4, editable=False, unique=True
@@ -60,6 +67,10 @@ class Message(models.Model):
     @property
     def is_system(self):
         return self.kind == self.Kinds.SYSTEM
+
+    @property
+    def is_action(self):
+        return self.kind == self.Kinds.ACTION
 
 
 class ReactionEmoji(models.TextChoices):
@@ -128,6 +139,19 @@ class Room(models.Model):
         PRIVATE = "private", "Private"
         GROUP = "group", "Group"
 
+    class Colors(models.TextChoices):
+        """Preset group avatar colours (P11b). Blank keeps the palette accent.
+        The CSS for each key is in core/static/core/css/relay.css."""
+
+        CORAL = "coral", "Coral"
+        AMBER = "amber", "Amber"
+        LIME = "lime", "Lime"
+        TEAL = "teal", "Teal"
+        SKY = "sky", "Sky"
+        INDIGO = "indigo", "Indigo"
+        VIOLET = "violet", "Violet"
+        ROSE = "rose", "Rose"
+
     id = models.UUIDField(
         primary_key=True, default=uuid.uuid4, editable=False, unique=True
     )
@@ -139,6 +163,10 @@ class Room(models.Model):
     )
     type = models.CharField(
         max_length=10, default=RoomTypes.PRIVATE, choices=RoomTypes.choices
+    )
+    # Group avatar colour, set by admins; blank = the palette accent.
+    color = models.CharField(
+        max_length=10, blank=True, default="", choices=Colors.choices
     )
 
     def __str__(self):

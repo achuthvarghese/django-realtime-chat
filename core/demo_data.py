@@ -27,6 +27,9 @@ USERS = [
     ("noah", "Noah", "Kim", False, None),
 ]
 
+# Group avatar colours (P11b); groups not listed keep the palette accent.
+COLORS = {"design": "violet", "ops": "teal"}
+
 # Rooms: key, name, type, members. For groups the first member is the
 # creator (and first admin); members join in the order listed.
 ROOMS = [
@@ -107,6 +110,14 @@ SCRIPT = [
     ("ops", "sofia", "@maya the status page copy is ready for review", 20),
     ("ops", "omar", "Deploy finished: relay v1.0 is live", 8),
     ("ops", "lee", "Smoke tests passed", 6, "Deploy finished: relay v1.0 is live"),
+    # Older than all the filler below (more than 120 messages back), so the
+    # search palette finds something history paging hasn't loaded yet.
+    (
+        "design",
+        "arjun",
+        "Deploy checklist from the last release: run migrations first, then restart the workers.",
+        60 * 24 * 12 + 4320,
+    ),
     # Book club
     ("books", "anika", "Next pick: The Left Hand of Darkness?", 10080),
     ("books", "sofia", "Yes please, I've been meaning to read it.", 10070),
@@ -140,6 +151,9 @@ SCRIPT = [
     ("sofia-priya", "priya", "Did you finish the book?", 400),
     ("sofia-priya", "sofia", "Two chapters left!", 390),
 ]
+
+# "/me" lines, shown as "* Name text": (room, sender, text, minutes before now).
+ACTIONS = [("ops", "maya", "is heading to the war room", 15)]
 
 # Filler for the long Design team history, so infinite scroll has pages to
 # load. Spread over the week before the scripted messages.

@@ -55,8 +55,12 @@ session, you are not the orchestrator: follow your agent file.
   every commit check that `git config user.name` and `user.email` match
   `git log -1 --no-merges --format='%an <%ae>' origin/master`, and restore
   them from that output if not. Never write an email address into a file.
-- Branches: descriptive names off `dev` (`dev-<feature>`, not counters).
-  PRs go into `master`; after a merge, fast-forward `dev` to `master`.
+- Branches (see `docs/branching.md`): role branches
+  `dev-<feature>-<role>` merge into `dev-<feature>`; `dev-<feature>`
+  (descriptive name off the latest `dev`, not counters) goes into **`dev`**
+  by PR. Only a release goes into `master`: a `Release vX.Y.Z` PR from `dev`
+  into `master`, then a `vX.Y.Z` tag on `master`, then `dev` brought level
+  with `master`. Hotfixes are the only other PRs into `master`.
 - CI must pass: `check_format_and_imports` (black, isort; required),
   tests on Python 3.12 and 3.13 (migrations check + pytest), CodeQL.
 
@@ -69,7 +73,7 @@ session, you are not the orchestrator: follow your agent file.
    and `data-` hooks, error codes, and which agent owns which files. Builders
    append decisions, contract changes, questions and finished commits.
 3. **Branches and builders.** Create the phase branch `dev-<feature>` off
-   the latest `master`/`dev`, push it, and start the builders in parallel
+   the latest `dev`, push it, and start the builders in parallel
    as sub sessions (`create_session` with this repo's `source_url`, the
    phase branch as `source_revision`, the agent's model). The first message
    says which agent file to follow, the phase and role branches
@@ -93,8 +97,11 @@ session, you are not the orchestrator: follow your agent file.
    when the phase is merged.
 7. **Docs.** `docs-writer` (a sub agent with `isolation: "worktree"`)
    updates docs and the CHANGELOG on `dev-<feature>-docs`; merge it.
-8. **Ship.** Push the phase branch, open one PR into `master`, subscribe to
+8. **Ship.** Push the phase branch, open one PR into `dev`, subscribe to
    it, and report the result to the user in a few lines. The user merges.
+   Releases are separate: when the user asks for one, follow the release
+   steps in `docs/branching.md` (CHANGELOG PR into `dev`, release PR from
+   `dev` into `master`, tag after the user merges it).
 9. **Record.** Once the user merges the PR, update the `claude-memory`
    branch (see below) with the phase's artifacts and data.
 

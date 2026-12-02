@@ -127,6 +127,7 @@ class Command(BaseCommand):
                 name=name or "-".join(sorted(members)),
                 type=kind,
                 created_by=users[members[0]] if is_group else None,
+                color=data.COLORS.get(key, ""),
             )
             admins = {members[0], *data.ADMINS.get(key, [])} if is_group else set()
             for order, username in enumerate(members):
@@ -147,14 +148,33 @@ class Command(BaseCommand):
                 rng.choice(data.FILLER_LINES),
                 filler_start + timedelta(minutes=i * 80 + rng.randint(0, 30)),
                 None,
+                Message.Kinds.TEXT,
             )
             for i in range(data.FILLER_COUNT)
         ]
         rows += [
-            (room, sender, text, now - timedelta(minutes=minutes), reply)
+            (
+                room,
+                sender,
+                text,
+                now - timedelta(minutes=minutes),
+                reply,
+                Message.Kinds.TEXT,
+            )
             for room, sender, text, minutes, reply in (
                 (*line, None) if len(line) == 4 else line for line in data.SCRIPT
             )
+        ]
+        rows += [
+            (
+                room,
+                sender,
+                text,
+                now - timedelta(minutes=minutes),
+                None,
+                Message.Kinds.ACTION,
+            )
+            for room, sender, text, minutes in data.ACTIONS
         ]
         system_rows = [
             (room, actor, text, now - timedelta(minutes=minutes))
@@ -164,7 +184,9 @@ class Command(BaseCommand):
         # (room key, text) -> the latest message so far with that text, for
         # SCRIPT lines that reply to an earlier one.
         by_text = {}
-        for room_key, sender, text, when, reply in sorted(rows, key=lambda r: r[3]):
+        for room_key, sender, text, when, reply, kind in sorted(
+            rows, key=lambda r: r[3]
+        ):
             room = rooms[room_key]
             reply_to = None
             if reply is not None:
@@ -175,7 +197,11 @@ class Command(BaseCommand):
                         f"line: {reply!r}"
                     )
             message = Message.objects.create(
-                content=text, room=room, user=users[sender], reply_to=reply_to
+                content=text,
+                room=room,
+                user=users[sender],
+                reply_to=reply_to,
+                kind=kind,
             )
             by_text[(room_key, text)] = message
             Message.objects.filter(pk=message.pk).update(created_at=when)

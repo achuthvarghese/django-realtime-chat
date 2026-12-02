@@ -96,7 +96,7 @@ def _for_you(user, check_room=True):
 def _unread_messages(user):
     """Text messages from others that `user` can still see."""
     return Message.objects.filter(
-        visible_for=user, deleted_at__isnull=True, kind=Message.Kinds.TEXT
+        visible_for=user, deleted_at__isnull=True, kind__in=Message.CONVERSATION_KINDS
     ).exclude(user=user)
 
 

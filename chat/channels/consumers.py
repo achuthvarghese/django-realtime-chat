@@ -9,7 +9,15 @@ from channels.generic.websocket import WebsocketConsumer
 from django.db import IntegrityError, OperationalError, transaction
 from django.utils import timezone
 
-from chat import live_rooms, mentions, notifications, presence, reactions
+from chat import (
+    live_rooms,
+    mentions,
+    notifications,
+    presence,
+    reactions,
+    realtime,
+    services,
+)
 from chat.models import Message, Reaction, Room
 from chat.presenters import (
     display_name,
@@ -34,6 +42,8 @@ FLOOD_STRIKES = 20
 # room, hidden from the sender, deleted, a system event), so the error says
 # nothing about messages the sender can't see.
 CANT_REPLY = "You can't reply to that message"
+INVALID_KIND = "Invalid message kind"
+ACTION_CANT_REPLY = "/me can't be a reply"
 
 logger = logging.getLogger(__name__)
 
@@ -232,7 +242,7 @@ class ChatConsumer(WebsocketConsumer):
                 room=self.room,
                 user=self.user,
                 deleted_at__isnull=True,
-                kind=Message.Kinds.TEXT,
+                kind__in=Message.CONVERSATION_KINDS,
                 visible_for=self.user,
             )
             .select_related("user", "reply_to__user")
@@ -385,7 +395,7 @@ class ChatConsumer(WebsocketConsumer):
             Message.objects.filter(
                 id=original_id,
                 room=self.room,
-                kind=Message.Kinds.TEXT,
+                kind__in=Message.CONVERSATION_KINDS,
                 deleted_at__isnull=True,
                 visible_for=self.user,
             )
@@ -396,7 +406,22 @@ class ChatConsumer(WebsocketConsumer):
             raise CantReply
         return original
 
+    def message_kind(self, payload):
+        """The frame's `kind` ("text" when absent, or "action"), or None
+        after sending the sender an error."""
+        kind = payload.get("kind", Message.Kinds.TEXT.value)
+        if kind not in (Message.Kinds.TEXT.value, Message.Kinds.ACTION.value):
+            self.send_error(INVALID_KIND)
+            return None
+        if kind == Message.Kinds.ACTION.value and payload.get("reply_to") is not None:
+            self.send_error(ACTION_CANT_REPLY)
+            return None
+        return kind
+
     def handle_save_message(self, payload):
+        kind = self.message_kind(payload)
+        if kind is None:
+            return
         content = self.clean_content(payload)
         if content is None:
             return
@@ -413,7 +438,11 @@ class ChatConsumer(WebsocketConsumer):
                 members = [entry.user for entry in memberships]
                 original = self.reply_target(payload)
                 message = Message.objects.create(
-                    content=content, room=self.room, user=self.user, reply_to=original
+                    content=content,
+                    room=self.room,
+                    user=self.user,
+                    reply_to=original,
+                    kind=kind,
                 )
                 message.visible_for.add(*members)
                 mentioned = mentions.sync_mentions(
@@ -538,20 +567,52 @@ class ChatConsumer(WebsocketConsumer):
             self.send_json(frame)
 
     def handle_clear_room(self, payload):
-        # Clearing only hides messages for the requesting user, so only that
-        # user's socket is told about it.
+        """Hide the room's messages from the sender. With `delete_mine` true
+        also delete the sender's own messages for everyone."""
+        delete_mine = payload.get("delete_mine", False)
+        if not isinstance(delete_mine, bool):
+            self.send_error("Invalid value")
+            return
+        seen = {}
         with transaction.atomic():
-            self.user.visible_for.remove(*self.room.messages.all())
-            # Mention rows stay: they record what the text says, so the
-            # author's view of their own message doesn't change when someone
-            # clears. Everything "for you" filters by visible_for instead.
-        self.send_json(
-            {
-                "type": WSChatType.CLEAR_ROOM.value,
-                "cleared": True,
-                "for": self.user.username,
-            }
-        )
+            if delete_mine:
+                seen = services.delete_own_messages(self.user, self.room)
+            services.clear_room_for(self.user, self.room)
+            # Mention rows of other people's messages stay: they record what
+            # the text says, so the author's view of their own message doesn't
+            # change when someone clears. Everything "for you" filters by
+            # visible_for instead.
+            self.announce_deleted(seen)
+            # Every tab of the clearer hears of it, nobody else does.
+            realtime.broadcast_frame_after_commit(
+                self.room.id,
+                {
+                    "type": WSChatType.CLEAR_ROOM.value,
+                    "cleared": True,
+                    "for": self.user.username,
+                },
+                visible_to=[self.user.pk],
+            )
+
+    def announce_deleted(self, seen):
+        """Queue, for after commit, `messages_deleted` frames telling each
+        person's sockets which of the deleted messages they could see (in
+        chunks), and a `room_refresh` for their room lists. People with the
+        same ids share one event."""
+        if not seen:
+            return
+        by_ids = {}
+        for pk, ids in seen.items():
+            by_ids.setdefault(tuple(ids), []).append(pk)
+        size = services.DELETED_IDS_CHUNK
+        for ids, pks in by_ids.items():
+            for i in range(0, len(ids), size):
+                realtime.broadcast_frame_after_commit(
+                    self.room.id,
+                    {"type": "messages_deleted", "ids": list(ids[i : i + size])},
+                    visible_to=pks,
+                )
+        live_rooms.room_refresh(self.room.id, set(seen) | {self.user.pk})
 
     # Channel layer events
 

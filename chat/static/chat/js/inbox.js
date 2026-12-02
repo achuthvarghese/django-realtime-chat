@@ -51,7 +51,13 @@
         return chars.length > PREVIEW_LENGTH ? chars.slice(0, PREVIEW_LENGTH - 1).join("") + "…" : chars.join("");
     }
 
+    // Text previews get "You: " for your own messages. Actions are decided by
+    // kind (never by a "* " prefix) and read "* Name text" with no "You: ".
     const previewText = (content, mine) => (mine ? "You: " : "") + truncate(content);
+    const messagePreview = (message, mine) =>
+        message.kind === "action" && !message.deleted
+            ? truncate(`* ${message.name || message.user} ${message.message}`)
+            : previewText(message.message, mine);
 
     // When the row last changed, from its <time datetime>.
     function lastAt(link) {
@@ -260,6 +266,15 @@
         return item;
     }
 
+    // A group's avatar colour ("" = the palette accent). Keys come from the
+    // server's fixed list; anything else is ignored.
+    const COLORS = new Set(["coral", "amber", "lime", "teal", "sky", "indigo", "violet", "rose"]);
+    function setColor(avatar, color) {
+        if (!avatar) return;
+        if (COLORS.has(color)) avatar.dataset.color = color;
+        else delete avatar.dataset.color;
+    }
+
     // Only the keys present are applied: room_changed frames are partial.
     // `startedAt` is the sequence number when a fetch began (null for a live
     // frame): a fetch older than the latest rooms_muted keeps its mute state.
@@ -273,6 +288,7 @@
         if (typeof room.initials === "string") {
             link.querySelector(".room-link__avatar").textContent = room.initials;
         }
+        if (typeof room.color === "string") setColor(link.querySelector(".room-link__avatar"), room.color);
         const muteIsNewer = startedAt === null || (mutedAt.get(room.id) ?? -1) <= startedAt;
         if (typeof room.muted === "boolean" && muteIsNewer && room.muted !== isMuted(link)) setMuted(link, room.muted, { retitle: false });
         if (room.id === openRoom && Array.isArray(room.member_usernames)) {
@@ -290,7 +306,9 @@
     function applyActivity(link, room, startedAt) {
         if (startedAt !== null && (touchedAt.get(room.id) ?? -1) > startedAt) return false;
         link.querySelector(".room-link__preview").textContent = room.last_content
-            ? previewText(room.last_content, room.last_is_mine)
+            ? room.last_kind === "action"
+                ? truncate(`* ${room.last_name || ""} ${room.last_content}`.replace("*  ", "* "))
+                : previewText(room.last_content, room.last_is_mine)
             : "No messages yet";
         setTime(link.querySelector(".room-link__time"), room.last_at);
         if (room.id !== openRoom) {
@@ -366,7 +384,7 @@
         const link = findLink(roomId);
         if (!link) return false;
         touch(roomId);
-        link.querySelector(".room-link__preview").textContent = previewText(message.message, message.user === me);
+        link.querySelector(".room-link__preview").textContent = messagePreview(message, message.user === me);
         if (moveToTop) {
             setTime(link.querySelector(".room-link__time"), message.created_at);
             list.prepend(link.parentElement);
@@ -650,11 +668,11 @@
         const { room, message, moveToTop } = event.detail;
         showMessage(room, message, { moveToTop });
     });
-    // chat.js: the open room was renamed (room socket).
+    // chat.js: the open room was renamed or recoloured (room socket).
     document.addEventListener("relay:room-updated", (event) => {
         const link = openRoom && findLink(openRoom);
         if (link && event.detail.name && !link.dataset.username) {
-            applyIdentity(link, { id: openRoom, title: event.detail.name, initials: event.detail.initials });
+            applyIdentity(link, { id: openRoom, title: event.detail.name, initials: event.detail.initials, color: event.detail.color });
             listChanged();
         }
     });

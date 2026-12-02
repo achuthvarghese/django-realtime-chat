@@ -84,6 +84,7 @@ Use tokens, never literal colours, in components.
 | Type | `--font-display` (Sora), `--font-body` (Manrope), `--font-mono` (JetBrains Mono); `--text-xs` … `--text-2xl` |
 | Space and shape | `--space-1` … `--space-7`, `--radius-sm/md/lg`, `--shadow-float`, `--focus-ring` |
 | Density | `--row-pad-y`, `--row-line`, `--group-gap`, `--control-h` |
+| Group colours | `--gc-coral`, `--gc-amber`, `--gc-lime`, `--gc-teal`, `--gc-sky`, `--gc-indigo`, `--gc-violet`, `--gc-rose` (one per `Room.Colors` key), `--on-gc` (initials on them). Set in `core/static/core/css/tokens.css`: deep tones on light surfaces, soft tones on dark ones and the sidebar (light Paper uses deep there). `[data-color="<key>"]` sets `--gc` in `relay.css` |
 
 ## Components
 
@@ -133,6 +134,13 @@ Screen-specific components live with their screens:
 | `.check`, `.settings__checks`, `.settings__check-group`, `.settings__status` | `account/css/settings.css` | Checkbox rows (18px boxes in `--accent`, rows 28px tall, 44px on coarse pointers); `.settings__status` is hidden while empty and `--danger` with `.is-error` |
 | `.settings__muted`, `.settings__muted-row`, `.settings__muted-avatar` | `account/css/settings.css` | The muted chats list: rows split by `--line` rules, a 28px avatar (round for groups), the name with an ellipsis and "Muted <date>" in `--text-xs` `--muted` |
 | `.totp-setup`, `.totp-qr`, `.totp-key`, `.totp-key__value` | `account/css/settings.css` | Security → Authenticator app setup. The QR code sits on a light card (`--qr-bg` and `--qr-fg` from `core/css/tokens.css`, black on white in every palette and mode, so it scans in dark mode). The key is a mono `--hover` box that can be selected whole; `.auth__cancel` in `auth.css` places the Cancel button on the two-step sign-in page |
+| `.palette`, `.palette__box`, `.palette__q`, `.palette__input`, `.palette__body`, `.palette__list`, `.palette__group`, `.palette__row`, `.palette__avatar`, `.palette__text`, `.palette__aside`, `.palette__note`, `.palette__foot`, `.palette__close` | `chat/css/chat.css` | The command palette (`<dialog class="palette">`, from `chat/static/chat/js/palette.js`): a centred box, 560px wide at most, under the top 12vh. Rows are a 44px touch target on coarse pointers; search matches are `<mark>` inside the title or excerpt. The footer hints hide on phones and on coarse pointers. Tokens only, so all six palettes work in light and dark |
+| `.chat-side__find`, `.chat-side__search-hint` | `chat/css/chat.css` | The search button in the room list header (shown below 1024px) and the `Ctrl K` / `⌘K` chip inside "Find a chat", hidden once you type in the field |
+| `.msg--action`, `.msg__action-name` | `chat/css/chat.css` | A `/me` message: its text is italic and `.msg__action-name` ("* Name") is bold italic |
+| `.slash-option__usage`, `.slash-option__desc`, `.confirm__check`, `.confirm__hint`, `.btn--danger-solid` | `chat/css/chat.css` | Slash command rows (they share the `@` list's look), the checkbox and hint in the Clear history dialog, and the solid red button that reads "Delete and clear" once the box is ticked |
+| `.avatar[data-color]` | `core/css/relay.css` | A group avatar in its colour: background `--gc`, initials `--on-gc`. Used by the sidebar, chat header, Details, the palette and the muted list. Without `data-color` the avatar keeps the palette accent |
+| `.color-pick`, `.color-pick__option`, `.color-pick__input`, `.color-pick__dot` | `chat/css/chat.css` | The Details colour picker: a fieldset of radio buttons, each a sample avatar with a visible focus ring. 44px options on coarse pointers |
+| `.shortcuts`, `.shortcuts__head`, `.shortcuts__body`, `.shortcuts__list`, `kbd[data-mod]` | `chat/css/chat.css` | The keyboard shortcuts sheet, a native modal `<dialog>` with one section per area. `kbd[data-mod]` shows ⌘ or Ctrl, set by `shortcuts.js` |
 | `.msg--target` | `chat/css/chat.css` | The message you jumped to: an accent tint (`color-mix(in srgb, var(--accent) 22%, transparent)`) that fades out over 1.6s. With reduced motion, a still 16% tint for the same time. `chat.js` removes the class |
 
 ### Transcript

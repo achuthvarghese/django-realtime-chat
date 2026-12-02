@@ -9,14 +9,15 @@
 | `/account/login/verify/` | `account:login_verify` | Pending sign-in | Second step of sign-in: a 6-digit authenticator code or a recovery code. GET shows the form; POST `code`. Without a pending sign-in, redirects to `/account/login/`. A wrong code re-renders the form with HTTP `400` "That code didn't work."; too many attempts give HTTP `429` "Too many attempts. Please try again later." |
 | `/account/login/cancel/` | `account:login_cancel` | Pending sign-in | POST only; drops the pending sign-in and returns to `/account/login/` |
 | `/account/recover/` | `account:recover` | Signed out (signed in: redirect to `/chat/`) | Reset a forgotten password with a recovery code (an authenticator code is not accepted). See [Recover account](#recover-account). Failed attempts: 5 per username or 20 per address in 15 minutes, then HTTP `429` "Too many attempts. Please try again later." |
-| `/chat/` | `chat:chat` | Signed in | Room list; `?room=<uuid>` opens a room. A room you can't open (not a member, deleted, unknown or a bad id) redirects to `/chat/` with the notice "That chat isn’t available. You may have been removed, or it was deleted." |
-| `/chat/people/?q=` | `chat:people` | Signed in | JSON people search for New chat |
+| `/chat/` | `chat:chat` | Signed in | Room list; `?room=<uuid>` opens a room, and `&message=<uuid>` scrolls to that message (a value that isn't a UUID is ignored). A room you can't open (not a member, deleted, unknown or a bad id) redirects to `/chat/` with the notice "That chat isn’t available. You may have been removed, or it was deleted." |
+| `/chat/people/?q=` | `chat:people` | Signed in | JSON people search for New chat and the command palette |
+| `/chat/search/?q=` | `chat:search` | Signed in | JSON message search for the command palette: `{"results": [...]}`, newest first, at most 20. A query under 2 characters (after trimming) gives `{"results": []}`; longer queries are cut to 100 characters. Only messages in rooms you're in that you can still see, and not deleted or system events. 20 requests per 10 seconds per user, then HTTP `429` with `{"error": "Slow down"}`. Each result: `id`, `room` (`id`, `title`, `initials`, `is_group`, `color`), `user`, `name`, `initials`, `kind`, `excerpt` (plain text, at most 120 characters), `created_at` and `url` (`/chat/?room=<uuid>&message=<uuid>`) |
 | `/chat/rooms/<uuid>/messages/` | `chat:history` | Room members | JSON page of older messages: `?before=<message id>&limit=1..100`. `before` must be a message in this room that you can see; otherwise 400 `{"error": "Unknown message"}` |
-| `/chat/rooms/summaries/` | `chat:summaries` | Signed in | JSON `{"rooms": [...]}`: every room-list row, most recent first. The list resyncs with it when the inbox socket reconnects |
+| `/chat/rooms/summaries/` | `chat:summaries` | Signed in | JSON `{"rooms": [...]}`: every room-list row, most recent first, each with `color` (a group's colour key, or `""`). The list resyncs with it when the inbox socket reconnects |
 | `/chat/rooms/<uuid>/summary/` | `chat:summary` | Room members | JSON room-list row (the `room` object of the inbox `room_added` frame) |
 | `/chat/rooms/<uuid>/details/` | `chat:details` | Room members | HTML for the Details panel |
 | `/chat/rooms/<uuid>/mute/` | `chat:mute` | Room members (404 otherwise) | POST `muted=1` (mute) or `muted=0` (unmute). Muting an already muted chat keeps its first mute time. JSON `{"ok": true, "muted": true}` with `Accept: application/json`; otherwise a redirect to the chat (or a same-site `next`) with "Chat muted." or "Chat unmuted.". Any other `muted` value: 400 `{"ok": false, "error": "Invalid value"}` |
-| `/chat/rooms/<uuid>/group/<action>/` | `chat:group_action` | Room members | POST; `action` is `add` (`members`), `rename` (`name`), `make-admin`, `remove-admin`, `remove` (`username`), `leave` or `delete`. JSON with `Accept: application/json`, otherwise a redirect with a notice |
+| `/chat/rooms/<uuid>/group/<action>/` | `chat:group_action` | Room members | POST; `action` is `add` (`members`), `rename` (`name`), `color` (`color`: one of the colour keys, or blank for the palette accent), `make-admin`, `remove-admin`, `remove` (`username`), `leave` or `delete`. JSON with `Accept: application/json`, otherwise a redirect with a notice |
 | `/chat/new/direct/` | `chat:start_direct` | Signed in | POST `username`; opens or creates the direct chat |
 | `/chat/new/group/` | `chat:start_group` | Signed in | POST `name` and `members`; creates a group |
 | `/account/settings/` | `account:settings` | Signed in | Redirects to the Profile section |
@@ -147,7 +148,7 @@ Ask the person who runs this Relay to reset it." See
 
 - Most recently active first. Each row shows the other person's name (private
   rooms) or the room name (groups), the last message you can still see
-  (prefixed "You:" when it was yours) and its time: clock time today,
+  (prefixed "You:" when it was yours; a `/me` line reads "* Name text") and its time: clock time today,
   "Yesterday", or a short date. Previews are cut to 60 characters. Times
   update at local midnight and when you come back to the tab.
 - Group rooms have round avatars; private rooms square, with a dot that turns
@@ -182,12 +183,81 @@ Ask the person who runs this Relay to reset it." See
 - If the connection drops, the list fetches every row again when it
   reconnects, so it catches up on anything it missed.
 - "Find a chat" filters the list as you type, and keeps filtering as rows
-  arrive, change or go. It's hidden while you have no chats.
+  arrive, change or go. It's hidden while you have no chats. On a desktop
+  keyboard it shows the shortcut for the [command palette](#command-palette-and-search)
+  (⌘K on Apple devices, Ctrl K elsewhere) until you type in it.
+- Below 1024px, a search button sits in the room list header. It opens the
+  command palette.
 - The footer row (your avatar, name and @username, with a chevron) is the
-  **account menu** button: it opens Settings and Sign out above it, and the
+  **account menu** button: it opens Settings, Keyboard shortcuts and Sign out above it, and the
   chevron flips while it's open. Escape or a click elsewhere closes it. On the
   tablet rail the avatar alone is the button. The theme is changed in
   Settings → Appearance; the chat screen has no Theme button.
+
+### Command palette and search
+
+Press **Ctrl K** (or **⌘K** on Apple devices) on the chat page, or use the
+search button on narrower screens, to open the palette: one search over your
+chats, people and messages. Its title is "Search chats, people and messages".
+The palette is only on the chat page. On phones it fills the screen.
+
+- **Chats**: your chats whose name contains what you typed (the first six
+  when the box is empty). Groups say "Group"; direct chats show `@username`.
+- **People**: up to five people whose name or username matches, from the same
+  search as New chat. Someone whose chat is already in Chats isn't listed
+  twice. Picking a person with no chat yet starts a direct chat with them and
+  opens it. Picking someone you already talk to opens that chat.
+- **Messages**: from two characters on. Up to 20 of your newest matching
+  messages, each with its chat, sender and a one-line excerpt. The search
+  term is highlighted. Results are plain text.
+
+Searching starts 250 ms after you stop typing. The palette ignores answers to
+an older search, and Enter waits while results are still on their way.
+
+Keys: ↑ and ↓ move through the rows, Enter opens the row, Escape closes the
+palette and puts focus back on what opened it. Clicking outside also closes
+it. The footer shows the keys.
+
+Picking a message in the chat you have open scrolls to it and highlights it
+(the same as the [jump to the original](#replies)). Picking a message in
+another chat opens that chat at the message, with its URL
+`/chat/?room=<uuid>&message=<uuid>`. After the page tries the jump, it drops
+`message` from the address, so a reload doesn't jump again. This happens for
+an invalid id too.
+
+| Situation | What you see |
+| --- | --- |
+| Nothing matches | "No matches for “<text>”. Try a name or a word from the message." |
+| No chats yet and an empty box | "No chats yet." |
+| Too many searches at once | "Slow down a moment, then try again." |
+| The search failed | "Search isn’t available right now. Try again." |
+
+### Keyboard shortcuts
+
+Press **?** on the chat page, outside a text box, to open the shortcuts
+sheet. Pick **Keyboard shortcuts** in the account menu to open it too. It is
+a dialog: Escape, the × button or a click outside it closes it, and focus
+goes back to what opened it. On Apple devices, Ctrl shows as ⌘. The
+palette's footer also shows "? shortcuts". Typing "?" in a text box types a
+question mark.
+
+The sheet lists only shortcuts the app has:
+
+| Area | Keys | What it does |
+| --- | --- | --- |
+| General | Ctrl K (⌘K) | Open the [command palette](#command-palette-and-search) |
+| General | ? | Show the sheet |
+| General | Esc | Close a menu, dialog or panel |
+| Writing | Enter | Send |
+| Writing | Shift Enter | New line |
+| Writing | ↑ (empty box) | Edit your last message |
+| Writing | @ | Mention someone |
+| Writing | / (at the start) | Open the commands |
+| Writing | Esc | Cancel a reply |
+| Messages | ↑ and ↓ | Move to the previous or next message |
+| Messages | Home and End | Go to the first or last loaded message |
+| Messages | ← and → | Move between reactions in the picker |
+| Messages | Enter and Esc | Save or cancel an edit |
 
 ### Open room
 
@@ -204,7 +274,7 @@ Ask the person who runs this Relay to reset it." See
   date. Times are shown in your local time zone; follow-up times appear on
   hover. Line breaks are kept. New messages keep the view pinned to the bottom
   unless you have scrolled up to read. A reply always starts a new group.
-- **Action bar**: every text message (not group events, not deleted ones)
+- **Action bar**: every text or `/me` message (not group events, not deleted ones)
   has a small bar of actions at its top right, shown on hover or when you
   Tab into it, grouped as React · Reply | Edit · Delete. **React** and
   **Reply** are on everyone's messages, including your own; **Edit** and
@@ -226,13 +296,27 @@ Ask the person who runs this Relay to reset it." See
   transcript.
 - **Composer**: grows with the text up to about six lines. Enter sends,
   Shift+Enter adds a line, ↑ in an empty composer edits your last message. Send is disabled while disconnected; the text stays
-  in the box. Typing `@` opens the [mention list](#mentions).
+  in the box. Typing `@` opens the [mention list](#mentions), and a `/` at
+  the start opens the [slash commands](#slash-commands).
 - **Group events** ("Maya added Lee", "Arjun is now an admin") appear as muted
   one-line rows with a small diamond on the spine. They never join a sender's
   group of messages, can't be edited, and don't count as unread or show as the
   room preview.
-- **Clear history** (in the Details panel) asks for confirmation (Cancel is the
-  default) and hides the room's messages for you only.
+- **Clear history** (in the Details panel, or `/clear`) asks for confirmation
+  (Cancel is the default). The dialog says "This hides the messages in <room>
+  for you only. Everyone else still sees them." Below that is a checkbox,
+  **Also delete my messages for everyone**, off each time the dialog opens.
+  Ticked, the button reads **Delete and clear** and turns solid red, and a
+  line under the checkbox reads "Removes them for all members. Can't be
+  undone." Without the box, only your view changes. With it, your own text and
+  `/me` messages in this room are deleted for everyone, including the ones you
+  had already cleared. Their text is replaced by "Message deleted" in every
+  open chat, quotes of them included, and their reactions go. Your other tabs
+  clear too.
+- **`/me` lines**: a message sent with `/me` shows the author's name in
+  bold italics, then the text in italics: "* Maya Rao is heading to the war room".
+  It works like any text message: it can be mentioned, reacted to, edited,
+  deleted and quoted, and it counts as unread. It can't be a reply.
 - **Connection**: if the socket drops, the page retries after 1, 2, 4, 8 and
   then every 15 seconds. After reconnecting it offers a Reload, since
   messages sent in between are not replayed. Being signed out sends you to
@@ -280,7 +364,7 @@ Ask the person who runs this Relay to reset it." See
 
 #### Reactions
 
-- **Chips**: a text message with reactions shows a row of chips under its
+- **Chips**: a text or `/me` message with reactions shows a row of chips under its
   text, one per emoji, in the fixed order 👍 ❤️ 😂 😮 😢 🎉. Each chip shows
   the emoji and how many people reacted. Chips you reacted with are
   highlighted (a darker accent edge, a tinted fill and a bolder count).
@@ -350,11 +434,35 @@ Ask the person who runs this Relay to reset it." See
   (`aria-activedescendant`). A polite status says "3 people match. Up and down
   to choose, Enter to insert." when the list opens or the number changes,
   "No one matches" when typing narrows it to nobody, and clears when it closes.
-- **Escape order**: the mention list first, then an open dialog, menu or
-  reaction picker, then the reply, then the Details panel.
+- **Escape order**: the mention or command list first, then an open dialog,
+  menu or reaction picker, then the reply, then the Details panel.
 - Touch screens: options are 44px tall and the list is at most four and a half
   rows (or 45% of the screen) high. Members who join while the room is open
   appear in the list by username until the page reloads.
+
+#### Slash commands
+
+Type `/` as the first character of the composer to list the commands. Keep
+typing to narrow them (`/c` leaves `/clear`). Up and down choose, Enter or Tab
+picks, Escape closes the list, and the hint reads "↑↓ choose · ↵ select · Esc
+close". The list is only for the command name; a command that takes words
+(`/invite`, `/me`) puts its name in the composer for you to finish.
+
+| Command | Where | What it does |
+| --- | --- | --- |
+| `/clear` | Any chat | Opens the [Clear history](#open-room) dialog |
+| `/invite @name` | Groups only | Adds the person to the group at once. After `/invite `, the list shows people who aren't members yet. Without a name, the notice reads "Say who to invite, like /invite @name." |
+| `/leave` | Groups only | Asks the same question as the Details panel's Leave button, then leaves |
+| `/me text` | Any chat | Sends `text` as a `/me` line. Empty text gets "Add some words after /me." |
+
+- Commands are not case sensitive: `/ME` works.
+- In a direct chat, `/invite` and `/leave` aren't in the list. Typing them and
+  pressing Enter shows "/invite works in groups only." (or `/leave`) and sends
+  nothing.
+- A `/word` that isn't a command is sent as plain text. So is a command name
+  followed by words it doesn't take, such as `/clear now`.
+- While you're writing a reply, `/me` can't be a reply. The reply bar closes,
+  the toast says "/me can’t be a reply.", and the action is sent without a reply.
 
 #### When the open room goes away
 
@@ -405,12 +513,13 @@ edit and leaves the panel open.
 | --- | --- | --- |
 | Name, member count, "Created by" | Everyone | Direct chats show the other person's @username instead |
 | Rename group | Admins | Inline form; the new name reaches everyone's header and sidebar live |
+| Colour | Admins | Radio buttons: Default (the palette accent, with a dashed ring) and eight colours, each shown on a sample avatar; the label names the chosen one ("Colour · Violet"). Picking one saves it at once; with arrow keys, it saves once the arrows stop for 350 ms. The avatar colour changes for everyone live. Without JavaScript a **Save colour** button appears |
 | Members | Everyone | You first, then admins, then others; Admin badge and online dot |
 | + Add people | Any member | Search by name or username, pick people as chips, **Add to group** |
 | Member menu (⋯) | Admins | **Make admin** / **Remove admin**, **Remove from group** (asks first) |
 | Your own menu (⋯) | Admins | **Step down as admin** when other admins exist; otherwise a note says to make someone else admin first |
 | Mute notifications / Unmute notifications | Everyone | In "This chat". The button's label says what pressing it does. In a group, while muted, a hint reads "You'll still be notified about mentions and replies." (direct chats have no hint: a muted direct chat never notifies). See [Notifications and mute](#notifications-and-mute) |
-| Clear history (for you) | Everyone | Same as before, now here instead of the header |
+| Clear history (for you) | Everyone | Hides the room's messages for you. The dialog can also delete your own messages for everyone. Same as the `/clear` command |
 | Leave group | Everyone in a group | Asks first; warns the only admin that the longest-standing member will become admin. Returns to the list with "You left <group>." |
 | Delete group | Admins | Asks first; deletes the group and its messages for everyone |
 
@@ -419,7 +528,7 @@ edit and leaves the panel open.
 | Action | Admins | Members |
 | --- | --- | --- |
 | Add people | ✅ | ✅ |
-| Rename, remove members, delete the group | ✅ | ❌ |
+| Rename, colour, remove members, delete the group | ✅ | ❌ |
 | Make someone admin, remove admin | ✅ | ❌ |
 | Leave | ✅ | ✅ |
 
@@ -503,7 +612,7 @@ the box goes back and an error shows. Without JavaScript, a **Save
 notifications** button posts the form.
 
 **Muted chats** lists your muted chats, most recently muted first, each with
-its avatar, title and "Muted <date>", and a checkbox. **Unmute selected**
+its avatar (in the group's colour), title and "Muted <date>", and a checkbox. **Unmute selected**
 unmutes the ticked ones (there is no "unmute all"); with JavaScript the
 button waits until something is ticked, the rows go in place, "Unmuted 2
 chats." shows and focus moves to the next row (or to "No muted chats." when
@@ -605,6 +714,11 @@ The frame and rules are in
   room list preview still shows it.
 - Muting needs JavaScript, since the Details panel opens with JavaScript.
   Unmuting from Settings works without it.
+- The command palette searches the message text with `LIKE`. On SQLite, case
+  is folded for ASCII letters only, so `É` doesn't find `é`. Search reads every
+  message you can see, with no index, so a user with very many messages gets a
+  slower search (about 0.2 to 0.4 seconds with 140,000 visible messages in
+  testing).
 - When a message is deleted, the operating system's notification centre may
   keep its notification. A tab closes notifications for deletes in the room
   it has open; deletes in other rooms don't close them.

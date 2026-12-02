@@ -9,6 +9,7 @@ from chat.views import (
     room_history,
     room_summaries_view,
     room_summary_view,
+    search,
     start_direct,
     start_group,
 )
@@ -18,6 +19,7 @@ app_name = "chat"
 urlpatterns = [
     path("chat/", chat, name="chat"),
     path("chat/people/", people, name="people"),
+    path("chat/search/", search, name="search"),
     path("chat/rooms/summaries/", room_summaries_view, name="summaries"),
     path("chat/rooms/<uuid:room_id>/messages/", room_history, name="history"),
     path("chat/rooms/<uuid:room_id>/details/", room_details, name="details"),

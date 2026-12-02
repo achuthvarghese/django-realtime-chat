@@ -45,7 +45,7 @@ Inside `chat`, each module has one job:
 
 | Module | Job |
 | --- | --- |
-| `services.py` | Create rooms (people search, direct chats, groups) and mute them: `set_muted`, `muted_rooms`, `unmute_rooms` |
+| `services.py` | Create rooms (people search, direct chats, groups) and mute them: `set_muted`, `muted_rooms`, `unmute_rooms`. Message search (`search_messages`, `search_excerpt`) and clearing history, with **Also delete my messages** (`delete_own_messages`, `clear_room_for`) |
 | `groups.py` | Group rules: add, remove, rename, admins, leave, delete; writes group events |
 | `live_rooms.py` | After a commit, tell each affected person's inbox sockets that a room was added, changed, removed or needs a refresh, or (to the person alone) that they muted or unmuted rooms (`rooms_muted`). `room_changed` is one frame for every member; `room_added` summaries for any number of people are built with a fixed number of queries. A failed send is skipped and logged once per action (frame type, room id, failed user ids, count), so it never breaks the request |
 | `realtime.py` | Channel layer group names and helpers for sending to room and inbox sockets from views. The `*_after_commit` helpers queue room events until the transaction commits, keep their order, send nothing on rollback, and log failed sends |
@@ -54,7 +54,7 @@ Inside `chat`, each module has one job:
 | `notifications.py` | Browser notifications: who is notified about a new message (`for_new_message`) or an added reaction (`for_reaction`), the title and body (100-character excerpt, or a fixed phrase with **Show message text** off), the rate limits, and sending `inbox.notify` to each recipient's inbox after commit. See [Notifications](#notifications) |
 | `presenters.py` | Turn rooms and messages into plain data for templates, JSON and sockets, including every message's `reactions` and `mentions` lists and each room's `muted` flag |
 | `presence.py` | Online status (`Connection`), and unread and mention counts (`ReadState`) |
-| `views.py` | HTTP: chat page, people search, start chats, history pages, Details panel, group actions, mute |
+| `views.py` | HTTP: chat page, people search, message search (`search`), start chats, history pages, Details panel, group actions, mute |
 | `channels/consumers.py` | WebSockets: `ChatConsumer` (one room) and `InboxConsumer` (everything else) |
 
 ## Request flow
@@ -98,7 +98,7 @@ then send `room_refresh` to the inboxes of the same people.
 
 A `save_message` frame with `reply_to` is a reply. `ChatConsumer.reply_target`
 looks the original up inside the same transaction as the insert: it must be
-in this room, a text message, not deleted and visible to the sender. Any other
+in this room, a text or action message, not deleted and visible to the sender. Any other
 value raises `CantReply`, and the sender gets the one fixed error "You can't
 reply to that message". If the original is removed from the database between
 the check and the commit, the foreign key fails, the reply isn't saved and the
@@ -136,7 +136,7 @@ rate limit and then calls `chat/reactions.py: set_reaction`:
    wrong raises `CantReact`, and the sender gets the one fixed error "You
    can't react to that message".
 2. Reads alone settle refusals and no-ops: the message must be in this room,
-   a text message, not deleted and visible to the sender, and if the
+   a text or action message, not deleted and visible to the sender, and if the
    reaction is already as asked, the sender's socket gets the current state
    and nothing is written.
 3. Otherwise the check runs again inside one `IMMEDIATE` transaction, which
@@ -169,8 +169,12 @@ An edit runs the same match against current members other than the author,
 inside a transaction that only updates the message while it isn't deleted,
 then adds and removes rows to match; `message_updated` carries the new list.
 A delete removes the rows with the reactions. **Clear history**
-(`handle_clear_room`) hides the messages and removes your mentions in them in
-one transaction.
+(`handle_clear_room`) hides the messages for you in one transaction and leaves
+the mention rows alone, so the author's view doesn't change. Your "@" count
+drops because the messages are no longer in your `visible_for`. With
+**Also delete my messages**, the same transaction also deletes your own
+messages in the room for everyone, with their reactions and mention rows (see
+[websocket-protocol.md](./websocket-protocol.md#clear_room-to-all-of-the-requesting-users-sockets-in-the-room)).
 
 Counts live in `chat/presence.py`:
 
@@ -193,6 +197,24 @@ The `inbox.message` event carries the room type, the author's id, the
 mentioned ids and, for a reply, the original's author if they can still see
 it. Each inbox socket uses them to set `for_you` and drops them: the client
 frame has only `unread`, `mentions`, `for_you` and the message.
+
+### Message search
+
+`GET /chat/search/?q=` (`chat/views.py: search`) is the search behind the
+command palette. It trims the query and keeps at most 100 characters. Under
+2 characters it returns `{"results": []}` without using the rate limit.
+`services.search_messages` then runs one query, joined to the rooms you are in
+now, that keeps only messages in your `visible_for` that aren't deleted and
+are text or action messages, and matches `content__icontains`. It orders by
+newest first and takes 20 rows, with the author and room loaded in the same
+query and their members in a second one. `search_excerpt` cuts a one-line
+excerpt of up to 120 characters around the first match. The view returns plain
+text and the page inserts it as text.
+
+The search counts as `search:<user id>` in the rate limit (20 per 10 seconds).
+There is no index on the text, so a search reads every message the user can
+see. The matching is the database's `LIKE`: on SQLite it folds case for ASCII
+letters only (see [Known limits](./screens.md#known-limits)).
 
 ### Notifications
 
@@ -281,8 +303,10 @@ ones never count against the user.
 | Failed second-step codes, and failed codes when turning the authenticator app on or off, 5 per 15 minutes per username | `2fa:user:<username>` | `account/views.py: login_verify, totp_confirm, totp_disable` (`account/throttle.py`, scope `2fa`) |
 | The same, 20 per 15 minutes per client address | `2fa:ip:<client address>` | the same views |
 | Write frames, 20 per 10 seconds | `ws:write:<user id>` (all of the user's sockets) | `chat/channels/consumers.py: allow_write` |
+| Message search, 20 per 10 seconds (queries of 2 or more characters) | `search:<user id>` | `chat/views.py: search` |
 
-A refused write frame gets a `429` error frame. A socket that sends 20 refused
+A refused search gets HTTP `429` with `{"error": "Slow down"}`. A refused write
+frame gets a `429` error frame. A socket that sends 20 refused
 write frames without an accepted one in between is closed with `4429`. A
 refused sign-in shows the same message as a wrong password, and a refused
 sign-up gets HTTP `429` with the form. A wrong current password on the
@@ -461,10 +485,11 @@ visitor then shares one address for the address-based limits. The admin lives at
 | Message visibility | Room events about messages carry the ids of the people allowed to see them (`visible_to`); each socket drops the frame unless its user is listed. People who cleared their history, joined later or were just removed don't get the text. See [websocket-protocol.md](./websocket-protocol.md#who-gets-room-frames) |
 | Group permissions | `chat/groups.py` checks admin rights server-side for rename, remove, admin changes and delete; the panel only hides controls |
 | Reply quotes | A quote's author and text go only to people who can see the original. Everyone else gets only its id with `"available": false`, on the page, in history and in every frame; inbox frames carry no quote. A refused reply gets one fixed error whatever the reason, and `?before=` in history accepts only messages you can see, since hidden ids now reach the client as `reply_to.id` |
-| Mentions | Mention lists, "@" counts and `for_you` reach only people who can see the message: counts and history filter on `visible_for`, and frames use the same `visible_to` lists as the message. Edits match against current members other than the author, not against who can still see the message, so the author can't tell who cleared their history. Clearing your history removes your mentions in what you cleared. A reply counts as "for you" only while you can see your original. The server-only ids in `inbox.message` events never reach the client |
+| Mentions | Mention lists, "@" counts and `for_you` reach only people who can see the message: counts and history filter on `visible_for`, and frames use the same `visible_to` lists as the message. Edits match against current members other than the author, not against who can still see the message, so the author can't tell who cleared their history. Clearing your history keeps mention rows; they stop counting for you, since the messages are hidden. A reply counts as "for you" only while you can see your original. The server-only ids in `inbox.message` events never reach the client |
 | Notifications | Built on the server per recipient, only for current members who can see the message (`visible_for`, and the reply author only while they can see the original). With **Show message text** off the frame has no message text. Titles and bodies are plain text, and the page shows them with the `Notification` API (never as HTML) and builds the click link from the room id, not the frame's `url`. Mute and unmute change only your own `Membership` (404 for rooms you're not in; Unmute selected ignores other ids and looks at 500 at most) and tell only your own tabs. Redirects after a mute accept only a same-site `next` |
 | Reactions | Reactions and the names of who reacted go only to people who can see the message: on the page, in history and in `reactions_updated` (current members in the message's `visible_for`). A refused `react` gets one fixed error whatever the reason, and each user may send at most 10 `react` frames in 5 seconds |
-| Message ownership | Edit and delete only match the sender's own, undeleted, non-system messages |
+| Message ownership | Edit and delete only match the sender's own, undeleted, non-system messages. **Also delete my messages** only deletes your own undeleted text and action messages in that room |
+| Message search | `GET /chat/search/` returns only messages in rooms you are in now and in your `visible_for`, never deleted or system messages. Its `excerpt` and `name` are plain text. The query is rate limited, and a short query never reaches the database |
 | Cross-site WebSockets | `AllowedHostsOriginValidator` checks the `Origin` header against `ALLOWED_HOSTS` |
 | XSS | Templates autoescape; scripts build messages with text nodes, never `innerHTML`; initial data uses `json_script` |
 | CSRF | Django's middleware; theme saves send the token from `<meta name="csrf-token">` |
@@ -481,7 +506,7 @@ plain CSS and JavaScript:
 | Tokens and components | `core/static/core/css/tokens.css`, `relay.css` |
 | Theme | `core/static/core/js/theme.js` plus an inline script in `core/base.html` that applies the theme before first paint |
 | Screens | `core/css/home.css`, `account/css/auth.css`, `account/css/settings.css`, `chat/css/chat.css` |
-| Behaviour | `core/js/tabs.js` (every signed-in page), `account/js/auth.js`, `account/js/settings-notifications.js`, `chat/js/chat.js`, `chat/js/inbox.js`, `chat/js/details.js`, `chat/js/notifications.js`, `chat/js/new-chat.js` |
+| Behaviour | `core/js/tabs.js` (every signed-in page), `account/js/auth.js`, `account/js/settings-notifications.js`, `chat/js/chat.js`, `chat/js/inbox.js`, `chat/js/details.js`, `chat/js/notifications.js`, `chat/js/new-chat.js`, `chat/js/palette.js` (the command palette, chat page only) |
 
 The only external resource is Google Fonts (Sora, Manrope, JetBrains Mono),
 each with a system-font fallback. See [design-system.md](./design-system.md).

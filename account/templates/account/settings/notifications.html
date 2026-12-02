@@ -43,7 +43,7 @@
             <li data-muted-room data-room-id="{{ r.id }}">
                 <label class="check settings__muted-row">
                     <input type="checkbox" name="rooms" value="{{ r.id }}">
-                    <span class="avatar settings__muted-avatar{% if r.is_group %} settings__muted-avatar--group{% endif %}" aria-hidden="true">{{ r.initials }}</span>
+                    <span class="avatar settings__muted-avatar{% if r.is_group %} settings__muted-avatar--group{% endif %}"{% if r.color %} data-color="{{ r.color }}"{% endif %} aria-hidden="true">{{ r.initials }}</span>
                     <span class="settings__muted-text">
                         <span class="settings__muted-name">{{ r.title }}</span>
                         <span class="settings__muted-when">Muted <time datetime="{{ r.muted_at|date:'c' }}">{{ r.muted_at|date:"j M Y" }}</time></span>

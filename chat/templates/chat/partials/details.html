@@ -7,7 +7,7 @@
 
     <section class="details__sec">
         <div class="details__identity">
-            <span class="avatar details__avatar{% if is_group %} room-link__avatar--group{% endif %}" aria-hidden="true">{{ summary.initials }}</span>
+            <span class="avatar details__avatar{% if is_group %} room-link__avatar--group{% endif %}"{% if summary.color %} data-color="{{ summary.color }}"{% endif %} aria-hidden="true">{{ summary.initials }}</span>
             <div class="details__identity-text">
                 <p class="details__name" data-details-name>{{ summary.title }}</p>
                 <p class="muted details__meta">
@@ -26,6 +26,25 @@
                 <button class="btn btn--primary btn--sm" type="submit">Save</button>
             </form>
         </details>
+        <form method="post" action="{% url 'chat:group_action' room.id 'color' %}" class="details__colors" data-group-action data-color-form>
+            {% csrf_token %}
+            <fieldset class="color-pick">
+                <legend class="section-label color-pick__legend">Colour <span class="color-pick__name">· <span data-color-name>{% if room.color %}{{ room.get_color_display }}{% else %}Default{% endif %}</span></span></legend>
+                <label class="color-pick__option" data-color-option="" title="Default">
+                    <input class="color-pick__input" type="radio" name="color" value=""{% if not room.color %} checked{% endif %}>
+                    <span class="color-pick__dot avatar" aria-hidden="true">{{ summary.initials }}</span>
+                    <span class="visually-hidden">Default</span>
+                </label>
+                {% for key, label in colors %}
+                <label class="color-pick__option" data-color-option="{{ key }}" title="{{ label }}">
+                    <input class="color-pick__input" type="radio" name="color" value="{{ key }}"{% if room.color == key %} checked{% endif %}>
+                    <span class="color-pick__dot avatar" data-color="{{ key }}" aria-hidden="true">{{ summary.initials }}</span>
+                    <span class="visually-hidden">{{ label }}</span>
+                </label>
+                {% endfor %}
+            </fieldset>
+            <noscript><button class="btn btn--primary btn--sm" type="submit">Save colour</button></noscript>
+        </form>
         {% endif %}
     </section>
 

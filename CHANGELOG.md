@@ -1,7 +1,74 @@
 # Changelog
 
 Changes are grouped by rework phase. Each phase lands as its own pull request
-into `master`.
+into `dev`, and a release takes `dev` into `master` (see
+[docs/branching.md](./docs/branching.md)).
+
+## Unreleased
+
+Adds a keyboard shortcuts sheet and a colour for each group's avatar. Start
+with [Keyboard shortcuts](./docs/screens.md#keyboard-shortcuts) and
+[Group details](./docs/screens.md#group-details).
+
+### Added
+- Keyboard shortcuts sheet: press ? on the chat page (outside a text box), or
+  pick Keyboard shortcuts in the account menu. It lists every shortcut the app
+  has. Escape or × closes it.
+- Group colours: admins pick one of eight colours, or the default, for a
+  group's avatar in the Details panel. The change shows live for everyone, in
+  the sidebar, the chat header, the command palette and the muted list.
+- `Room.color` (migration `chat/0010_room_color`, no data change), a `color`
+  key in room JSON and frames, and the `color` action of the group endpoint.
+
+## Phase 10e: command palette and slash commands
+
+Adds one search over your chats, people and messages, and slash commands in
+the composer. Start with [The command palette](./docs/screens.md#command-palette-and-search)
+and [Slash commands](./docs/screens.md#slash-commands).
+
+### Added
+- Command palette: press Ctrl K or ⌘K on the chat page (or use the search
+  button below 1024px wide) to search three sections: Chats, People and
+  Messages. Picking a person with no chat yet starts one. Picking a message
+  opens its chat and scrolls to it.
+- Message search at `GET /chat/search/?q=` (JSON). It searches only rooms you
+  are in and messages you can still see. It returns the 20 newest matches and
+  is limited to 20 requests per 10 seconds per user.
+- Slash commands in the composer: `/clear`, `/me text`, and `/invite @name`
+  and `/leave` (groups only). A `/word` that isn't a command is sent as text.
+- `/me` action messages. They show as "* Name text" in italics, work like text
+  messages (mentions, reactions, edit, delete, unread and notifications), and
+  can't be replies. The inbox preview reads "* Name text".
+- "Also delete my messages for everyone" in the Clear history dialog. It
+  deletes your own messages in the room, including ones you already cleared
+  from your view.
+- `clear_room` takes an optional boolean `delete_mine`, and the server sends
+  a `messages_deleted` frame when a clear deletes messages.
+- `Message.kind` value `action` (`chat/0009_message_action_kind`, a choices-only
+  change: no data is touched).
+- `save_message` accepts an optional `kind` (`text` or `action`).
+- Room list rows carry `last_kind` and `last_name`, so the preview of an
+  action can show its author.
+- Demo data: a `/me` line from Maya in Ops, and an older Design team message
+  more than 120 messages back, so search finds something paging hasn't loaded.
+- Tests in `chat/test_palette.py`.
+
+### Changed
+- The Clear history dialog says what it does: "This hides the messages in
+  <room> for you only. Everyone else still sees them." The button reads
+  "Delete and clear" (solid red) when the delete option is ticked.
+- Unread counts, previews, presence, reactions and reply targets count `/me`
+  messages as conversation, the same as text messages. System events still
+  don't count.
+
+### Fixed
+- Clear history now reaches all your tabs. Before, only the tab that sent the
+  clear was told, so other tabs of the same account kept showing the messages.
+- Clear history no longer loads every message in the room. It hides them with
+  one query on the visibility table.
+- The docs said clearing history removed your mentions. It doesn't: the
+  mention rows stay, and they stop counting for you because the messages are
+  hidden from you.
 
 ## v1.2.0 (2026-12-01)
 

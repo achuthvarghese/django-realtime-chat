@@ -17,12 +17,20 @@ when the speaker changes.
 - **Replies**: reply to any message; the reply shows a live quote of the
   original, and clicking the quote jumps to it. People who can't see the
   original only see "Original message unavailable".
-- **Reactions**: react to any text message with one of six emoji
+- **Reactions**: react to any text or `/me` message with one of six emoji
   (👍 ❤️ 😂 😮 😢 🎉). Chips show the count and who reacted, and update live
   for everyone who can see the message.
 - **Mentions**: type `@` to pick a member from a list; their name is
   highlighted in the message. Group chats with unread mentions of you, or
   replies to you, show an "@" next to the unread count.
+- **Command palette and search**: press Ctrl K (⌘K on a Mac) on the chat page
+  to search your chats, people and messages. Type `/` in the composer for
+  `/clear`, `/invite`, `/leave` and `/me`. See
+  [The command palette](./docs/screens.md#command-palette-and-search).
+- **Keyboard shortcuts**: press ? on the chat page for a sheet that lists
+  every shortcut. See [Keyboard shortcuts](./docs/screens.md#keyboard-shortcuts).
+- **Group colours**: admins pick one of eight colours for a group's avatar in
+  the Details panel. Everyone sees the change live.
 - **Mute and notifications**: mute a chat to hide its unread count (mentions
   and replies still get through), and get desktop browser notifications for
   direct messages, mentions, replies and reactions while Relay is in a
