@@ -596,10 +596,16 @@ quote, and never shows reactions. It carries the message's `mentions` list.
 | `mentions` | How many of those mention you or reply to one of your messages that you can still see, up to 100. Always `0` in direct chats |
 | `for_you` | This message relative to you: `"mention"` if it names you, `"reply"` if it replies to a message of yours you can still see, else `null`. A reply that also names you is `"mention"`. Always `null` in direct chats and for the author |
 
+The counts are worked out when the message is sent, so they can reach the
+page out of order. The page skips the counts (`unread` and `mentions` are
+not applied, but the row still moves and shows the preview) when the
+message was sent at or before the `read_at` of the room's last `room_read`
+frame, or before the newest message whose counts the page already applied.
+
 The channel layer event behind it also holds the room type, the author's id,
-the mentioned ids and the replied-to author's id, so each inbox socket can
-work out its own counts without loading the room. None of these reach the
-client.
+the mentioned ids, the replied-to author's id and `counts` (that member's
+`[unread, mentions]`), so each inbox socket can set `for_you` without loading
+the room or running a query. None of these reach the client.
 
 **`room_read`**: sent to all of your inbox sockets when you mark a room read
 (a page load with `?room=`, or the room socket's `read` frame) and messages
@@ -607,8 +613,12 @@ from others arrived since your last read. Your other tabs and devices clear
 that row's unread and "@" badges and close its notifications. Nothing is sent
 when nothing was newly read. It is sent straight away, not after a commit.
 
+`read_at` is the time the room was marked read, as an ISO 8601 string with
+the UTC offset. The page uses it to skip older `room_activity` counts (see
+above).
+
 ```json
-{"type": "room_read", "room": "<room uuid>"}
+{"type": "room_read", "room": "<room uuid>", "read_at": "2026-12-02T10:15:00.123456+00:00"}
 ```
 
 **`room_added`**, **`room_changed`**, **`room_removed`**, **`room_refresh`**,

@@ -87,8 +87,8 @@ sequenceDiagram
     CC->>CL: group_send chat_room_<id>
     CL-->>A: save_message
     CL-->>B: save_message
-    CC->>CL: group_send inbox_user_<id> for each member
-    CL-->>IB: room_activity (with Arjun's unread and mention counts)
+    CC->>CL: group_send inbox_user_<id> for each member, all together
+    CL-->>IB: room_activity (with Arjun's unread and mention counts, worked out by CC)
 ```
 
 Edits and deletes follow the same path and broadcast `message_updated`,
@@ -184,19 +184,32 @@ Counts live in `chat/presence.py`:
   is two uncorrelated `IN` subqueries: messages that mention you, and replies
   to your own messages that you can still see. Groups only; direct chats are
   always 0. `rooms_for` (the page and `GET /chat/rooms/summaries/`) uses it.
-- `room_counts(user, room_id, group)` is what an inbox socket asks on every
-  `inbox.message` event. It reads the user's `ReadState` first, so both
-  counts use the `(room, created_at)` index range, and doesn't load the room:
-  the event says whether it's a group. At most three small queries.
-- `presenters.room_summaries_for_users` (for `room_added`) counts mentions in
-  the same grouped query as unread.
+- `room_counts_for_users(room_id, user_pks, group)` gives every listed
+  person's counts for one room in one query. `ChatConsumer.notify_inboxes`
+  uses it once per new message, so each `inbox.message` event carries its
+  member's `counts`, and inbox sockets run no query for them. Each person's
+  count is a correlated `COUNT` over at most `COUNT_CAP` rows.
+- `room_counts(user, room_id, group)` counts one person's unread and mentions
+  for one room. An inbox socket uses it only for an `inbox.message` event
+  without `counts` (three small queries). It reads the user's `ReadState`
+  first, so both counts use the `(room, created_at)` index range, and doesn't
+  load the room: the event says whether it's a group.
+- `presenters.room_summaries_for_users` (for `room_added`) finds each
+  person's last visible message among the room's newest `COUNT_CAP`
+  messages, with a per-person fallback, and takes the counts from
+  `room_counts_for_users`.
 - All counts stop at 100 (`COUNT_CAP`) per room, so a chat with years of
   unread history costs no more than a busy day; the page shows "99+".
 
 The `inbox.message` event carries the room type, the author's id, the
 mentioned ids and, for a reply, the original's author if they can still see
 it. Each inbox socket uses them to set `for_you` and drops them: the client
-frame has only `unread`, `mentions`, `for_you` and the message.
+frame has only `unread`, `mentions`, `for_you` and the message. The event
+also carries `counts`, the member's `[unread, mentions]` from the sender.
+
+Inbox sends for one message (the `room_activity` events, and `notify`
+frames) run together through `realtime.send_to_inboxes`: one hop into the
+event loop, with the sends concurrent. A failed send is logged and skipped.
 
 ### Message search
 
@@ -235,17 +248,21 @@ whether this tab shows it.
    `for_reaction` checks that the author isn't the reactor, is in the
    audience, hasn't muted the chat and has `notify_reactions` on (two
    queries).
-3. `send` checks the rate limits with `core/ratelimit.py`, then sends
-   `{"type": "inbox.notify", "data": <frame>}` to the recipient's inbox
-   group. `InboxConsumer.inbox_notify` forwards `data` as the `notify` frame
-   (see [websocket-protocol.md](./websocket-protocol.md#notifications-in-the-browser)).
+3. `send` checks the rate limits with `core/ratelimit.py` in two batched
+   rounds (`hit_many`: the sender cap for everyone, then the overall cap for
+   the ones under it), then sends `{"type": "inbox.notify", "data": <frame>}`
+   to each recipient's inbox group, all together with
+   `realtime.send_to_inboxes`. `InboxConsumer.inbox_notify` forwards `data`
+   as the `notify` frame (see [websocket-protocol.md](./websocket-protocol.md#notifications-in-the-browser)).
    A failed build or send is logged and skipped.
 
 `core/ratelimit.py: hit(key, limit, window)` is a sliding window kept in the
 Django cache: it returns `True` and records the event when fewer than
 `limit` events happened in the last `window` seconds. A refused event isn't
 recorded. Read and write aren't atomic, so racing callers can slip a few
-over. Keys: `react:<user>` (10 per 5 s), `notify:<recipient>:<sender>` (3 per
+over. `hit_many(requests)` does the same for many `(key, limit, window)`
+requests in one `get_many` and one `set_many` per window length, and returns
+a list of booleans. Keys: `react:<user>` (10 per 5 s), `notify:<recipient>:<sender>` (3 per
 60 s), `notify:<recipient>` (10 per 60 s), `notify-react:<reactor>:<message>:<emoji>`
 (1 per 300 s). The other limits are in [Rate limits](#rate-limits).
 
@@ -291,7 +308,8 @@ All limits use `core/ratelimit.py` and the Django cache. `hit(key, limit,
 window)` counts and refuses in one call. Sign-in uses two steps instead:
 `exceeded(key, limit, window)` checks without counting, and `record(key,
 window)` counts one event. Only failed sign-ins are recorded, so successful
-ones never count against the user.
+ones never count against the user. `hit_many` checks a batch of keys in two
+cache calls (the notification limits use it, see [Notifications](#notifications)).
 
 | Limit | Key | Code |
 | --- | --- | --- |
@@ -519,8 +537,14 @@ each with a system-font fallback. See [design-system.md](./design-system.md).
   PostgreSQL beyond that (only `DATABASES` needs changing).
 - History is paged and room lists are built with a fixed number of queries,
   so page cost does not grow with message count. Unread and mention counts
-  use one grouped query per page load and up to three small queries per inbox
-  notification, each capped at 100 rows.
+  use one grouped query per page load. Each new message needs one query for
+  every member's counts (`room_counts_for_users`), and each inbox socket runs
+  none; every count is capped at 100 rows.
+- A new message's counts are worked out for every member before the room
+  frames go out, from the sender's handler. Measured with 50 members, 2 tabs
+  each and real Redis, the first room frame arrived about 60 ms later than
+  before, and the last one sooner. Moving inbox and room delivery to async
+  code is a follow-up.
 - The `react` rate limit lives in the Django cache. With `REDIS_URL` set the
   cache is Redis, shared by every process, so each user has one window;
   without it the cache is in-memory per process (see
