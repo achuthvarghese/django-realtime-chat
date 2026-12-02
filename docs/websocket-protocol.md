@@ -601,6 +601,16 @@ the mentioned ids and the replied-to author's id, so each inbox socket can
 work out its own counts without loading the room. None of these reach the
 client.
 
+**`room_read`**: sent to all of your inbox sockets when you mark a room read
+(a page load with `?room=`, or the room socket's `read` frame) and messages
+from others arrived since your last read. Your other tabs and devices clear
+that row's unread and "@" badges and close its notifications. Nothing is sent
+when nothing was newly read. It is sent straight away, not after a commit.
+
+```json
+{"type": "room_read", "room": "<room uuid>"}
+```
+
 **`room_added`**, **`room_changed`**, **`room_removed`**, **`room_refresh`**,
 **`rooms_muted`**: keep the room list live. All five are sent only after the
 database change commits, and none if it rolls back.
@@ -624,9 +634,15 @@ titled with the other person's name):
     "color": "", "member_count": 3, "last_content": "", "last_at": null, "last_is_mine": false,
     "unread": 0, "mentions": 0, "muted": false, "other_username": "",
     "member_usernames": ["arjun", "maya", "sam"]
-  }
+  },
+  "added_by": "Maya Rao"
 }
 ```
+
+`added_by` is always present. It is the display name (full name, or username)
+of who started the chat or added you, and `null` on the frame the actor gets.
+The chat page announces "Maya Rao added you to Launch prep" (or "… started a
+chat with you" for a direct chat) in a visually hidden `#rooms-status` region.
 
 `unread` is your unread messages in the room. `mentions` is how many of those
 mention you or reply to one of your messages that you can still see; it is
@@ -669,6 +685,14 @@ last message was deleted). The page refetches that row from
 
 ```json
 {"type": "room_refresh", "room": "<room uuid>"}
+```
+
+When a single message is deleted, the frame also carries `deleted`, the id of
+that message. Pages with another room open close its notification. Edits don't
+send it.
+
+```json
+{"type": "room_refresh", "room": "<room uuid>", "deleted": "<message uuid>"}
 ```
 
 `rooms_muted` says you muted (`"muted": true`) or unmuted (`false`) these
@@ -801,8 +825,8 @@ frame is `silent`. Clicking it focuses the window, closes it and opens
 `/chat/?room=<uuid>` in the same tab, unless that room is already open.
 Opening a room, or the tab becoming visible with a room open, closes that
 room's notifications (messages and reactions) in every tab. A deleted
-message in the open room closes its reaction notification and its room
-notification if that one was about it.
+message closes its notifications in every open Relay tab, whichever room is
+open. A `room_read` frame (you read the chat in another tab or on another device) closes that chat's notifications the same way.
 
 ### When the open room goes away
 

@@ -39,7 +39,9 @@ Three independent attributes on `<html>`:
 | Moss + Tangerine | `#17241e` | `#ff7a2f` | `#7bd88f` |
 | Paper + Red | `#eceef2` | `#cf2e33` | `#2f6fde` |
 
-Paper switches its chrome to graphite tones in dark mode.
+Paper switches its chrome to graphite tones in dark mode. Paper also sets
+`--preview-opacity` and `--time-opacity` to 0.9 for room-list previews and
+times (the other palettes use the 0.75 and 0.7 fallbacks in `chat.css`).
 
 ### Where the theme comes from
 
@@ -196,4 +198,5 @@ are muted live (`bellOffIcon`); keep the two in step.
   main landmark.
 - Theme controls are real radio inputs inside `fieldset`/`legend`.
 - Accent colours carry a matching `--on-accent` text colour chosen for
-  contrast in each palette.
+  contrast in each palette. Slate's is `#0b1424` (4.8:1 on the blue accent),
+  and Paper's is white on `#cf2e33` (5.13:1).

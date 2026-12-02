@@ -20,6 +20,41 @@ with [Keyboard shortcuts](./docs/screens.md#keyboard-shortcuts) and
 - `Room.color` (migration `chat/0010_room_color`, no data change), a `color`
   key in room JSON and frames, and the `color` action of the group endpoint.
 
+## Phase 11c: polish backlog
+
+Smaller fixes from the polish list: other tabs clear a chat's badges when you
+read it, the chat page announces when you're added to a chat, and a few
+contrast, touch and scroll fixes. Start with
+[Inbox socket](./docs/websocket-protocol.md#inbox-socket).
+
+### Added
+- `room_read` inbox frame. When you read a chat (page load with `?room=`, or
+  the room socket's `read` frame) and messages from others had arrived, your
+  other tabs and devices clear its unread and "@" badges and close its
+  notifications. Nothing is sent when nothing was newly read.
+- `room_added` carries `added_by`, the display name of who started the chat or
+  added you (`null` on your own frame). The chat page announces it in a
+  visually hidden `#rooms-status` region.
+- `room_refresh` carries `deleted` (the message id) on a single-message delete,
+  so open Relay tabs close that message's notification.
+- Tests in `chat/test_polish.py`.
+
+### Changed
+- A correct second-step code (sign-in, turning the authenticator app on or
+  off) clears that account's 2FA failure count. The per-address count stays.
+- Paper accent is `#cf2e33` (white badge text 5.13:1). Paper room-list previews
+  and times are at 0.9 opacity.
+- The phone chat header's back button is 44 × 44 px.
+- A reaction that changes a message's height keeps you pinned to the bottom
+  only when you're right at the bottom, not just near it.
+- README screenshots are refreshed; the settings shot shows Settings → Security.
+
+### Fixed
+- Slate's `--on-accent` is `#0b1424`. White text on the blue accent was 3.84:1
+  on the 10 px badges; dark text is 4.8:1.
+- Day dividers keep their date, so after midnight "Today" becomes "Yesterday"
+  instead of a second "Today" appearing below it.
+
 ## Phase 10e: command palette and slash commands
 
 Adds one search over your chats, people and messages, and slash commands in
