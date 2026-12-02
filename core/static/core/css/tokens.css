@@ -100,7 +100,7 @@
     /* #cf2e33: white badge text 5.13:1 (#e5484d was 3.91:1). Room list
      * previews and times are less faded on the light chrome (P11c). */
     --accent: #cf2e33; --on-accent: #ffffff; --mine: #2f6fde; --on-mine: #ffffff;
-    --preview-opacity: 0.9; --time-opacity: 0.85;
+    --preview-opacity: 0.9; --time-opacity: 0.9;
 }
 
 /* Dark mode: explicit, or system preference when mode is "system" */
