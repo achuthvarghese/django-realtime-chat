@@ -77,6 +77,8 @@
 | #41 | dev → master | Sync (no tag); dev fast-forwarded to master 4742f38 |
 | #42 | claude/project-thread-f54o22 | Record step after every merged PR + project library sync (into `dev`) |
 | #43 | dev-tab-sync-fixes | Phase 11e: clearing a chat clears its badges in your other tabs (into `dev`) |
+| #44 | dev-release-v1.3.0 | CHANGELOG: v1.3.0 release notes (into `dev`; Unreleased split into P11e/11d/11b sections) |
+| #45 | dev → master | Release v1.3.0 (open) |
 
 ## Key decisions
 
