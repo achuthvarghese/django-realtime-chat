@@ -22,6 +22,12 @@ with [Keyboard shortcuts](./docs/screens.md#keyboard-shortcuts) and
 - `room_read` inbox frame carries `read_at`, the time the room was marked read.
 - Tests in `chat/test_fanout.py`.
 
+### Fixed
+- Clearing a chat's history now clears its unread and "@" badges in your other
+  tabs and devices too: when no messages were deleted for everyone, the
+  clearer's inbox sockets now get a `room_refresh` as well, so they refetch
+  the row. Nobody else is told.
+
 ### Changed
 Faster fan-out: a new message costs far fewer database queries and inbox
 sends run together. Start with

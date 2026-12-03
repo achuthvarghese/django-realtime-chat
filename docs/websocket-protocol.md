@@ -630,7 +630,7 @@ database change commits, and none if it rolls back.
 | `room_added` | People who gain a room | A direct chat or group is created with them in it, or they're added to a group |
 | `room_changed` | Members at commit time, except people just added | A group is renamed or recoloured, or people are added, removed or leave |
 | `room_removed` | People who lose a room | They're removed or leave (their other tabs), or the group is deleted |
-| `room_refresh` | Current members who can see the message | A message is edited or deleted |
+| `room_refresh` | Current members who can see the message; or only the person who cleared | A message is edited or deleted; or someone clears a chat's history (their other tabs and devices) |
 | `rooms_muted` | The person who muted or unmuted (all their tabs) | The Details "Mute notifications" toggle, or Settings "Unmute selected" |
 
 `room_added` carries that person's own view of the room (a direct chat is
@@ -689,9 +689,10 @@ group is deleted and no `room_changed` is sent.
 {"type": "room_removed", "room": "<room uuid>"}
 ```
 
-`room_refresh` means the room's preview may have changed (for example, its
-last message was deleted). The page refetches that row from
-`GET /chat/rooms/<uuid>/summary/`.
+`room_refresh` means the room's preview or counts may have changed (for
+example, its last message was deleted, or you cleared its history in another
+tab, so its unread and "@" badges drop to zero). The page refetches that row
+from `GET /chat/rooms/<uuid>/summary/`.
 
 ```json
 {"type": "room_refresh", "room": "<room uuid>"}

@@ -645,6 +645,43 @@ class TestClearAndDeleteMine:
         await socket.disconnect()
         await inbox.disconnect()
 
+    async def test_plain_clear_refreshes_the_clearers_other_tabs(self, dm, maya, arjun):
+        """P11e: a plain clear (no delete_mine) still tells the clearer's
+        inbox sockets to refetch the row, so the badges clear in every tab;
+        the other member's list hears nothing."""
+        from chat.tests import make_inbox
+
+        await database_sync_to_async(self.setup_history)(dm, maya, arjun)
+        mine = make_inbox(maya)
+        theirs = make_inbox(arjun)
+        for inbox in (mine, theirs):
+            assert (await inbox.connect())[0]
+            await inbox.receive_json_from(timeout=2)  # presence snapshot
+        socket = make_communicator(dm.id, maya)
+        assert (await socket.connect())[0]
+        await socket.send_json_to({"type": "clear_room"})
+        await next_frame(socket, "clear_room")
+        seen = []
+        while not await mine.receive_nothing(timeout=0.3):
+            seen.append(await mine.receive_json_from(timeout=2))
+        assert seen.count({"type": "room_refresh", "room": str(dm.id)}) == 1
+        others = []
+        while not await theirs.receive_nothing(timeout=0.3):
+            others.append(await theirs.receive_json_from(timeout=2))
+        assert not [f for f in others if f.get("type") == "room_refresh"]
+        await socket.disconnect()
+        for inbox in (mine, theirs):
+            await inbox.disconnect()
+
+    def test_summary_after_clear_has_no_unread(self, dm, maya, arjun, client):
+        say(dm, arjun, "one")
+        say(dm, arjun, "two @maya")
+        services.clear_room_for(maya, dm)
+        client.force_login(maya)
+        row = client.get(f"/chat/rooms/{dm.id}/summary/").json()
+        assert row["unread"] == 0
+        assert row.get("mentions", 0) == 0
+
     def test_ids_are_chunked(self, dm, maya, arjun, monkeypatch):
         monkeypatch.setattr(services, "DELETED_IDS_CHUNK", 2)
         made = [say(dm, maya, f"m{i}") for i in range(5)]
