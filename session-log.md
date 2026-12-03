@@ -76,6 +76,7 @@
 | #40 | dev-perf-fanout | Phase 11d: faster fan-out (into `dev`) |
 | #41 | dev → master | Sync (no tag); dev fast-forwarded to master 4742f38 |
 | #42 | claude/project-thread-f54o22 | Record step after every merged PR + project library sync (into `dev`) |
+| #43 | dev-tab-sync-fixes | Phase 11e: clearing a chat clears its badges in your other tabs (into `dev`) |
 
 ## Key decisions
 
@@ -220,7 +221,18 @@
   frame 460 → 230 ms, summaries 860 → 67 ms; first room frame +60 ms
   (shared sync thread). Details in `phases/perf-fanout/`.
 
+- **Phase 11e (badges after clearing):** PR #43 (merged 3 Dec). Plan
+  `plans/next-phases-plan-v1.2.md`; Avk chose "tab-sync fix, then v1.3.0".
+  A clear that announces no deletions now sends the clearer's inbox a
+  `room_refresh`. Built directly. Deferred: late room_activity race after a
+  clear. Details in `phases/tab-sync-fixes/`.
+
 ## Roadmap
+
+Plan v1.2 (3 Dec 2026, `plans/next-phases-plan-v1.2.md`): P11e tab-sync fix
+(MERGED #43) → release v1.3.0 (notes PR #44) → P13 async delivery → C1
+catch-up → C4 privacy → C3 whispers → C2 quiet hours → C5 guest rooms.
+
 
 Decided after P10d (29 Nov 2026):
 1. **P11a production release** — MERGED (#28). v1.0.0 notes (#29), tag `v1.0.0` and GitHub Release done (29 Nov). Next for the user: deploy with docs/deploy.md.
