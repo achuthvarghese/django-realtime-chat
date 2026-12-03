@@ -18,12 +18,25 @@ into `dev`, and a release takes `dev` into `master` (see
   second call works out everyone's counts and notifications.
 - Edits and deletes send their room-list refreshes together instead of one
   blocking send per person.
+- Typing frames no longer wait for the shared database thread: membership is
+  kept in memory and re-checked every 5 seconds at most.
+- Inbox group sends are bounded (20 at once), so a mass disconnect with Redis
+  no longer exhausts the connection pool.
 - Measurements: see PR.
 
 ### Fixed
 - A locked database right after a message was saved (marking the room read)
   closed the sender's socket and the message reached nobody live. It is now
   logged and the message is delivered.
+- `mark_read` is monotonic: the sender's follow-up could move the read marker
+  back past a later `read` frame.
+- Closing a socket right after a save no longer cancels the background
+  follow-up (inbox counts, notifications); the wait is bounded and logged on
+  timeout, and a failed send no longer skips the follow-up.
+- Background follow-up failures are logged instead of "Task exception was
+  never retrieved".
+- A member removed between a save and its follow-up no longer receives room
+  activity or a mention notification.
 
 ## v1.3.0 (2026-12-03)
 

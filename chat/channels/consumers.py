@@ -21,7 +21,7 @@ from chat import (
     realtime,
     services,
 )
-from chat.models import Message, Reaction, Room
+from chat.models import Membership, Message, Reaction, Room
 from chat.presenters import (
     display_name,
     mentions_data,
@@ -47,6 +47,14 @@ FLOOD_STRIKES = 20
 CANT_REPLY = "You can't reply to that message"
 INVALID_KIND = "Invalid message kind"
 ACTION_CANT_REPLY = "/me can't be a reply"
+
+# How long disconnect waits for the last message's background follow-up
+# (inbox updates, notifications) before leaving the groups anyway.
+FOLLOWUP_GRACE = 10
+# Typing frames trust the in-memory membership state for this many seconds,
+# then check the database again (so they never queue behind other sockets'
+# database work on every frame).
+TYPING_MEMBER_TTL = 5.0
 
 logger = logging.getLogger(__name__)
 
@@ -174,6 +182,10 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
     # The newest background follow-up (see "then"); the next one waits for it
     # so a socket's follow-ups run in the order they were queued.
     followup = None
+    # In-memory membership state for typing frames only: set at connect,
+    # cleared by membership_revoked / room_deleted, rechecked after a TTL.
+    member_ok = False
+    member_checked = 0.0
 
     async def connect(self):
         self.user = self.scope.get("user")
@@ -206,19 +218,37 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
             )
             return
         self.room_group_name = group_name
+        self.member_ok = True
+        self.member_checked = time.monotonic()
         await self.accept()
 
     async def disconnect(self, close_code):
         try:
-            if self.followup is not None:
-                # Let the last message's inbox updates and notifications go out.
-                await asyncio.gather(self.followup, return_exceptions=True)
-            if self.room_group_name:
-                await self.channel_layer.group_discard(
-                    self.room_group_name, self.channel_name
-                )
+            await self.wait_for_followup()
         finally:
-            await leave_user_group(self)
+            try:
+                if self.room_group_name:
+                    await self.channel_layer.group_discard(
+                        self.room_group_name, self.channel_name
+                    )
+            finally:
+                await leave_user_group(self)
+
+    async def wait_for_followup(self):
+        """Let the last message's inbox updates and notifications go out.
+        `asyncio.wait` neither cancels the follow-up if disconnect is
+        cancelled nor when the time is up, and the wait is bounded so the
+        group leave isn't held forever."""
+        task = self.followup
+        if task is None or task.done():
+            return
+        done, _ = await asyncio.wait({task}, timeout=FOLLOWUP_GRACE)
+        if not done:
+            logger.warning(
+                "Follow-up still running when leaving room %s for user %s",
+                self.room.id,
+                self.user.pk,
+            )
 
     async def receive(self, text_data=None, bytes_data=None):
         if self.room_group_name is None:
@@ -233,41 +263,82 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
         if not isinstance(payload, dict):
             await self.flush([("json", error_frame("Expected a JSON object"))])
             return
+        if payload.get("type") == WSChatType.TYPING.value:
+            await self.receive_typing()
+            return
         # One database call per frame: membership, rate limit and the handler.
         await self.flush(await database_sync_to_async(self.handle_frame)(payload))
 
     async def flush(self, items):
-        """Send what a sync call returned, in order."""
-        for item in items:
-            kind, value = item
-            if kind == "json":
-                await self.send(text_data=json.dumps(value, default=str))
-            elif kind == "room":
-                try:
-                    await self.channel_layer.group_send(self.room_group_name, value)
-                except Exception as error:
-                    logger.warning(
-                        "Couldn't send %s to room %s (%s)",
-                        value.get("type"),
-                        self.room.id,
-                        type(error).__name__,
-                    )
-            elif kind == "inboxes":
-                await realtime.asend_to_inboxes(value, layer=self.channel_layer)
-            elif kind == "then":
-                self.followup = asyncio.ensure_future(
-                    self.run_followup(value, self.followup)
-                )
-            elif kind == "close":
-                await self.close(code=value)
-                return
+        """Send what a sync call returned, in order. A failed send is logged
+        and skipped, and the "then" follow-ups are scheduled even if an
+        earlier send failed or this task is cancelled, so inbox counts and
+        notifications are not lost."""
+        pending = list(items)
+        try:
+            while pending:
+                kind, value = pending.pop(0)
+                if kind == "then":
+                    self.schedule_followup(value)
+                elif kind == "close":
+                    await self.close(code=value)
+                    return
+                else:
+                    try:
+                        await self.send_item(kind, value)
+                    except Exception as error:
+                        logger.warning(
+                            "Couldn't send %s in room %s (%s)",
+                            kind,
+                            self.room.id if self.room else None,
+                            type(error).__name__,
+                        )
+        except BaseException:
+            for kind, value in pending:
+                if kind == "then":
+                    self.schedule_followup(value)
+            raise
+
+    async def send_item(self, kind, value):
+        if kind == "json":
+            await self.send(text_data=json.dumps(value, default=str))
+        elif kind == "room":
+            await self.channel_layer.group_send(self.room_group_name, value)
+        elif kind == "inboxes":
+            await realtime.asend_to_inboxes(value, layer=self.channel_layer)
+
+    def schedule_followup(self, function):
+        task = asyncio.ensure_future(self.run_followup(function, self.followup))
+        task.add_done_callback(self.followup_done)
+        self.followup = task
+
+    def followup_done(self, task):
+        """Retrieve the result so nothing is ever "never retrieved"; log a
+        failure or cancellation (ids only)."""
+        if task.cancelled():
+            logger.warning(
+                "Follow-up cancelled in room %s for user %s",
+                self.room.id,
+                self.user.pk,
+            )
+            return
+        error = task.exception()
+        if error is not None:
+            logger.warning(
+                "Follow-up failed in room %s for user %s (%s)",
+                self.room.id,
+                self.user.pk,
+                type(error).__name__,
+            )
 
     async def run_followup(self, function, previous):
         """A "then" item: another sync call, after the earlier follow-ups. A
         failure is logged and skipped: the room frames already went out and
         the socket stays open."""
-        if previous is not None:
-            await asyncio.gather(previous, return_exceptions=True)
+        if previous is not None and not previous.done():
+            # wait(), not gather(): cancelling this task must not cancel the
+            # earlier one, and the earlier one's outcome doesn't matter here.
+            await asyncio.wait({previous})
         try:
             await self.flush(await database_sync_to_async(function)())
         except Exception as error:
@@ -277,6 +348,44 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
                 self.user.pk,
                 type(error).__name__,
             )
+
+    async def receive_typing(self):
+        """A typing frame, without the shared database thread: membership is
+        remembered in memory (see `member_ok`) and only rechecked in the
+        database when TYPING_MEMBER_TTL has passed. The limit of one event a
+        second per socket is in memory too."""
+        now = time.monotonic()
+        if not self.member_ok:
+            await self.flush(
+                [
+                    (
+                        "json",
+                        error_frame("You're no longer in this chat", 403, "typing"),
+                    ),
+                    ("close", CloseCode.FORBIDDEN),
+                ]
+            )
+            return
+        if now - self.member_checked > TYPING_MEMBER_TTL:
+            if not await database_sync_to_async(self.is_member)():
+                self.member_ok = False
+                await self.receive_typing()
+                return
+            self.member_checked = time.monotonic()
+        if now - self.last_typing < 1.0:
+            return
+        self.last_typing = now
+        await self.flush([("room", self.typing_event())])
+
+    def typing_event(self):
+        return {
+            "type": WSChatType.CHAT_RESPONSE.value,
+            "data": {
+                "type": WSChatType.TYPING.value,
+                "user": self.user.username,
+                "name": display_name(self.user),
+            },
+        }
 
     # Sync core
 
@@ -628,6 +737,13 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
                 self.user.pk,
                 type(error).__name__,
             )
+        # Members may have been removed since the save: send only to those
+        # still in the room (one query).
+        current = set(
+            Membership.objects.filter(room=self.room).values_list("user_id", flat=True)
+        )
+        members = [m for m in members if m.pk in current]
+        memberships = [m for m in memberships if m.user_id in current]
         outbox = [
             (
                 "inboxes",
@@ -693,19 +809,7 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
         if now - self.last_typing < 1.0:
             return
         self.last_typing = now
-        self.out.append(
-            (
-                "room",
-                {
-                    "type": WSChatType.CHAT_RESPONSE.value,
-                    "data": {
-                        "type": WSChatType.TYPING.value,
-                        "user": self.user.username,
-                        "name": display_name(self.user),
-                    },
-                },
-            )
-        )
+        self.out.append(("room", self.typing_event()))
 
     def handle_react(self, payload):
         if reactions.rate_limited(self.user.pk):
@@ -824,6 +928,7 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
         if self.room_group_name is None:
             return  # already refused and closing
         if event["user_id"] == self.user.pk:
+            self.member_ok = False
             await self.flush(
                 [
                     ("json", error_frame("You're no longer in this chat", 403)),
@@ -834,6 +939,7 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
     async def room_deleted(self, event):
         if self.room_group_name is None:
             return  # already refused and closing
+        self.member_ok = False
         await self.flush(
             [
                 ("json", error_frame("This chat was deleted", 404)),

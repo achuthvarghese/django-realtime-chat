@@ -17,6 +17,11 @@ from django.db import transaction
 
 logger = logging.getLogger(__name__)
 
+# At most this many inbox group sends are in flight at once, so a burst (a
+# mass disconnect fanning presence out) stays inside the channels_redis
+# connection pool instead of failing with "Too many connections".
+INBOX_SEND_CONCURRENCY = 20
+
 
 def room_group(room_id):
     """Channel layer group for everyone with this room open."""
@@ -56,15 +61,21 @@ async def asend_to_room(room_id, event, layer=None):
 async def asend_to_inboxes(events, layer=None, report=None):
     """Send each (user pk, event) to that user's inbox sockets, all at once:
     the group sends run together, instead of one round trip per user. The
-    sends run concurrently, so pass at most one event per user when order
+    sends run concurrently (bounded by INBOX_SEND_CONCURRENCY), so pass at most one event per user when order
     matters. A failed send is skipped; returns how many failed. Each is
     logged (user pk and error type), unless `report` is a list: then
     (user pk, error type) pairs are appended to it and the caller logs."""
     layer = layer or get_channel_layer()
     if layer is None or not events:
         return 0
+    gate = asyncio.Semaphore(INBOX_SEND_CONCURRENCY)
+
+    async def send_one(pk, event):
+        async with gate:
+            await layer.group_send(inbox_group(pk), event)
+
     results = await asyncio.gather(
-        *(layer.group_send(inbox_group(pk), event) for pk, event in events),
+        *(send_one(pk, event) for pk, event in events),
         return_exceptions=True,
     )
     failed = 0

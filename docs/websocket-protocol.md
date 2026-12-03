@@ -216,6 +216,9 @@ Sending a message also marks the room read.
 
 Tells others you are typing. The page sends it at most every 2.5 seconds
 while you type; the server forwards at most one per second per socket.
+Membership for typing is checked from memory and re-checked against the
+database every 5 seconds at most; a removed member's socket is also closed by
+the revoke event at once.
 
 ### `react`
 

@@ -570,8 +570,25 @@ How a frame runs:
    `realtime.asend_to_inboxes`, the `room_activity` events first and then the
    notifications. A failure in B is logged and skipped; the message is
    already saved and shown. Running B in the background lets the sender's own
-   echo through at once. A socket's calls B run in the order queued, and
-   `disconnect` waits for the last.
+   echo through at once. A socket's calls B run in the order queued (each
+   waits for the one before with `asyncio.wait`, so cancelling one never
+   cancels another). A done-callback retrieves every call B's outcome, so a
+   failure or cancellation is logged (ids only) and never "never retrieved".
+   `flush` schedules the `then` items even if an earlier send failed or the
+   task is cancelled. `disconnect` waits for the last call B with
+   `asyncio.wait`, which neither cancels it when `disconnect` is cancelled nor
+   on timeout, for at most `FOLLOWUP_GRACE` (10 s, logged) before it leaves
+   the groups. Call B first re-reads the room's current memberships (one
+   query) and drops members removed since the save, so nobody gets room
+   activity or a mention notification after `room_removed`.
+   `presence.mark_read` is monotonic: a late call with an older time never
+   moves `last_read_at` back past a later `read` frame.
+4a. `typing` frames skip the shared database thread. The consumer remembers
+   that the user is a member (set at connect, cleared by the
+   `membership.revoked` and `room.deleted` events) and re-checks the
+   database only when that is older than `TYPING_MEMBER_TTL` (5 s); the
+   one-per-second limit is in memory. Every other frame still checks
+   membership in the database each time.
 4. The inbox socket connects with one call (record the connection, list the
    contacts and who is online), and disconnects with one; the presence frames
    to the contacts go out together.
@@ -592,6 +609,10 @@ closes stale connections around each call.
 For sync code (views, services) that sends, `realtime.send_to_inboxes` and
 `send_to_room` still use `async_to_sync` and must never run on the event loop
 thread; async code uses `asend_to_inboxes` and `asend_to_room`.
+`asend_to_inboxes` keeps at most `INBOX_SEND_CONCURRENCY` (20) group sends in
+flight (an `asyncio.Semaphore`), so a burst such as 150 sockets disconnecting
+and fanning presence out stays inside the channels_redis connection pool
+instead of failing with "Too many connections"; no frame is dropped.
 
 ## Scaling notes
 
