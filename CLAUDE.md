@@ -102,8 +102,10 @@ session, you are not the orchestrator: follow your agent file.
    Releases are separate: when the user asks for one, follow the release
    steps in `docs/branching.md` (CHANGELOG PR into `dev`, release PR from
    `dev` into `master`, tag after the user merges it).
-9. **Record.** Once the user merges the PR, update the `claude-memory`
-   branch (see below) with the phase's artifacts and data.
+9. **Record.** As soon as the user merges any PR (phase, release or
+   hotfix, into `dev` or `master`), in the same turn, without waiting to
+   be asked: update the `claude-memory` branch (see below) with the
+   phase's artifacts and data, push it, then sync the project library.
 
 ## The `claude-memory` branch
 
@@ -116,6 +118,14 @@ agent reports, screenshots and mockups (no scripts, databases or
 transcripts), update `session-log.md`, commit and push it. Use a separate
 worktree (`git worktree add <dir> claude-memory`) so the main checkout
 isn't disturbed.
+
+**Project library.** When the session has the project's shared files folder
+(`/mnt/project-files/`), mirror the branch into it after every push to
+`claude-memory`: every file at the same path, plus `CLAUDE.md`,
+`docs/agents.md` and `.claude/agents/*.md` from `master` under
+`repo-claude/` (agents in `repo-claude/agents/`). Copy only new or changed
+files and never delete any. A scheduled task also checks hourly and syncs
+anything missed.
 
 Small fixes don't need the team: build them directly, with the same branch,
 test, docs and PR rules.
