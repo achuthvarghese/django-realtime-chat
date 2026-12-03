@@ -601,6 +601,11 @@ class ChatConsumer(WebsocketConsumer):
             # change when someone clears. Everything "for you" filters by
             # visible_for instead.
             self.announce_deleted(seen)
+            if not seen:
+                # Nothing was announced (a plain clear, or nothing of mine to
+                # delete): the clearer's other tabs and devices still refetch
+                # the row, so its badges drop to zero there too.
+                live_rooms.room_refresh(self.room.id, {self.user.pk})
             # Every tab of the clearer hears of it, nobody else does.
             realtime.broadcast_frame_after_commit(
                 self.room.id,
