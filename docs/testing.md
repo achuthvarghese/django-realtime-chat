@@ -56,7 +56,7 @@ RELAY_TEST_REDIS_URL=redis://localhost:6379/0 pytest
 | `TestAdminLoginThrottle` | The admin sign-in is refused after the limit, even with the right password, and shares the site's failure counters |
 | `TestSignupThrottle` | The sixth attempt from one address in an hour is refused with `429`; another address is unaffected |
 | `TestSocketWriteThrottle` | A flood gets `429` "Slow down" and then the socket closes with `4429`; other frames aren't throttled |
-| `TestProductionSettings` | Defaults and environment overrides for HSTS, the HTTPS redirect, cookies and the session age; debug has no hardening; SQLite uses WAL; `DATABASE_URL` switches to Postgres and must be a postgres URL; Postgres connections aren't kept open by default (`DJANGO_CONN_MAX_AGE=0`); the Redis socket timeout is above the blocking pop |
+| `TestProductionSettings` | Defaults and environment overrides for HSTS, the HTTPS redirect, cookies and the session age; debug has no hardening; SQLite uses WAL; `DATABASE_URL` switches to Postgres and must be a postgres URL; Postgres connections aren't kept open by default (`DJANGO_CONN_MAX_AGE=0`); the Redis socket timeout is above the blocking pop; the channel layer pool allows 1,000 connections |
 | `TestContentSecurityPolicy` | The header is set outside debug and can be replaced with `DJANGO_CSP`; the middleware adds it; templates have no inline scripts or styles |
 | `TestSystemChecks` | `relay.E001` for `*` in `ALLOWED_HOSTS`; `relay.W001` for empty `CSRF_TRUSTED_ORIGINS`; `relay.W002` in `check --deploy` when `RELAY_TRUST_CLOUDFLARE` is off; nothing in debug |
 | `TestRedisChannelLayerIdle` | An idle `receive` doesn't time out (regression for the 5-second blocking pop). Skipped unless `RELAY_TEST_REDIS_URL` is set |

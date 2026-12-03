@@ -388,8 +388,16 @@ class TestProductionSettings:
         as channels_redis' blocking pop, so idle sockets hit TimeoutError."""
         s = load_settings(REDIS_URL="redis://redis:6379/0")
         [host] = s["CHANNEL_LAYERS"]["default"]["CONFIG"]["hosts"]
-        assert host == {"address": "redis://redis:6379/0", "socket_timeout": 10}
+        assert host["address"] == "redis://redis:6379/0"
+        assert host["socket_timeout"] == 10
         assert s["CACHES"]["default"]["OPTIONS"]["socket_timeout"] == 10
+
+    def test_channel_layer_pool_allows_a_burst_of_async_sockets(self):
+        """Regression (P13): redis-py's default pool of 100 raised "Too many
+        connections" when ~150 async sockets closed at once."""
+        s = load_settings(REDIS_URL="redis://redis:6379/0")
+        [host] = s["CHANNEL_LAYERS"]["default"]["CONFIG"]["hosts"]
+        assert host["max_connections"] == 1000
 
 
 class TestContentSecurityPolicy:
