@@ -78,7 +78,7 @@
 | #42 | claude/project-thread-f54o22 | Record step after every merged PR + project library sync (into `dev`) |
 | #43 | dev-tab-sync-fixes | Phase 11e: clearing a chat clears its badges in your other tabs (into `dev`) |
 | #44 | dev-release-v1.3.0 | CHANGELOG: v1.3.0 release notes (into `dev`; Unreleased split into P11e/11d/11b sections) |
-| #45 | dev → master | Release v1.3.0 (open) |
+| #45 | dev → master | Release v1.3.0 (merged 3 Dec, merge commit ed8cb03); dev fast-forwarded to ed8cb03 |
 
 ## Key decisions
 
@@ -288,4 +288,5 @@ Decided after P10d (29 Nov 2026):
 ## Releases
 - v1.0.0 tag (cfd8dce): release run cancelled (test hung 6 h); no image.
 - v1.1.0 (34aec55): released 2026-11-30, run 46349454619 success; image ghcr.io/achuthvarghese/relay:1.1.0; GitHub Release "Relay 1.1.0" with notes. Next for the user: deploy on the home server (docs/deploy.md).
+- v1.3.0 (ed8cb03): Release PR #45 merged 3 Dec. The session couldn't push the tag (git tag push and the refs API are refused by the cloud proxy), so Avk pushes `v1.3.0` on ed8cb03; the release workflow then builds the image and the GitHub Release from the `## v1.3.0 (2026-12-03)` section. The temporary dev→master sync rule ends with this release (releases take over).
 - v1.2.0 (tag on 555eaae by Avk, before #33 merged): image ghcr.io/achuthvarghese/relay:1.2.0 built (run 46566979871); github_release job failed (no CHANGELOG section at the tag); Avk created the GitHub Release by hand (notes to paste: releases/v1.2.0-notes.md in project files). Lesson: merge the notes PR before tagging. #33 merged later; dev fast-forwarded to master 4eca94e.
