@@ -610,7 +610,8 @@ For sync code (views, services) that sends, `realtime.send_to_inboxes` and
 `send_to_room` still use `async_to_sync` and must never run on the event loop
 thread; async code uses `asend_to_inboxes` and `asend_to_room`.
 `asend_to_inboxes` keeps at most `INBOX_SEND_CONCURRENCY` (20) group sends in
-flight (an `asyncio.Semaphore`), so a burst such as 150 sockets disconnecting
+flight across the whole process (one `asyncio.Semaphore` per event loop,
+shared by every call), so a burst such as 150 sockets disconnecting
 and fanning presence out stays inside the channels_redis connection pool
 instead of failing with "Too many connections"; no frame is dropped.
 

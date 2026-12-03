@@ -20,7 +20,7 @@ into `dev`, and a release takes `dev` into `master` (see
   blocking send per person.
 - Typing frames no longer wait for the shared database thread: membership is
   kept in memory and re-checked every 5 seconds at most.
-- Inbox group sends are bounded (20 at once), so a mass disconnect with Redis
+- Inbox group sends are bounded (20 at once across the process), so a mass disconnect with Redis
   no longer exhausts the connection pool.
 - Measurements: see PR.
 

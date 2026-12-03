@@ -10,6 +10,7 @@ and skipped so it can't break the request.
 
 import asyncio
 import logging
+import weakref
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
@@ -21,6 +22,20 @@ logger = logging.getLogger(__name__)
 # mass disconnect fanning presence out) stays inside the channels_redis
 # connection pool instead of failing with "Too many connections".
 INBOX_SEND_CONCURRENCY = 20
+
+# One gate per event loop, shared by every asend_to_inboxes call in the
+# process, so a burst of calls (e.g. many sockets closing at once) stays
+# within the channel layer's connection pool. Keyed by loop because an
+# asyncio.Semaphore is bound to the loop it is first used on.
+_inbox_gates = weakref.WeakKeyDictionary()
+
+
+def _inbox_gate():
+    loop = asyncio.get_running_loop()
+    gate = _inbox_gates.get(loop)
+    if gate is None:
+        gate = _inbox_gates[loop] = asyncio.Semaphore(INBOX_SEND_CONCURRENCY)
+    return gate
 
 
 def room_group(room_id):
@@ -61,14 +76,14 @@ async def asend_to_room(room_id, event, layer=None):
 async def asend_to_inboxes(events, layer=None, report=None):
     """Send each (user pk, event) to that user's inbox sockets, all at once:
     the group sends run together, instead of one round trip per user. The
-    sends run concurrently (bounded by INBOX_SEND_CONCURRENCY), so pass at most one event per user when order
+    sends run concurrently (at most INBOX_SEND_CONCURRENCY at a time across the process), so pass at most one event per user when order
     matters. A failed send is skipped; returns how many failed. Each is
     logged (user pk and error type), unless `report` is a list: then
     (user pk, error type) pairs are appended to it and the caller logs."""
     layer = layer or get_channel_layer()
     if layer is None or not events:
         return 0
-    gate = asyncio.Semaphore(INBOX_SEND_CONCURRENCY)
+    gate = _inbox_gate()
 
     async def send_one(pk, event):
         async with gate:

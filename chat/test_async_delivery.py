@@ -413,6 +413,34 @@ class TestInboxSendConcurrency:
         assert len(sent) == 150
         assert peak <= realtime.INBOX_SEND_CONCURRENCY
 
+    async def test_the_limit_is_shared_by_concurrent_calls(self):
+        """Many sockets closing at once each call asend_to_inboxes: the
+        limit holds across the calls, not just within one."""
+        from chat import realtime
+
+        active = peak = 0
+        sent = []
+
+        class Layer:
+            async def group_send(self, group, event):
+                nonlocal active, peak
+                active += 1
+                peak = max(peak, active)
+                await asyncio.sleep(0.001)
+                active -= 1
+                sent.append(group)
+
+        layer = Layer()
+        calls = [
+            realtime.asend_to_inboxes(
+                [(pk, {"type": "inbox.x"}) for pk in range(5)], layer=layer
+            )
+            for _ in range(60)
+        ]
+        assert sum(await asyncio.gather(*calls)) == 0
+        assert len(sent) == 300
+        assert peak <= realtime.INBOX_SEND_CONCURRENCY
+
 
 @pytest.mark.django_db(transaction=True)
 class TestRevokeDuringConnect:
