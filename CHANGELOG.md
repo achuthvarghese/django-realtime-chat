@@ -4,23 +4,37 @@ Changes are grouped by rework phase. Each phase lands as its own pull request
 into `dev`, and a release takes `dev` into `master` (see
 [docs/branching.md](./docs/branching.md)).
 
-## Unreleased
+## v1.3.0 (2026-12-03)
 
-Adds a keyboard shortcuts sheet and a colour for each group's avatar. Start
-with [Keyboard shortcuts](./docs/screens.md#keyboard-shortcuts) and
-[Group details](./docs/screens.md#group-details).
+Adds a command palette with message search and slash commands, a keyboard
+shortcuts sheet, group colours, a round of polish fixes and much faster
+message delivery in big groups. No new settings for operators. Migrations:
+`chat/0009_message_action_kind` and `chat/0010_room_color`, both without data
+changes.
 
 ### Added
-- Keyboard shortcuts sheet: press ? on the chat page (outside a text box), or
-  pick Keyboard shortcuts in the account menu. It lists every shortcut the app
-  has. Escape or × closes it.
-- Group colours: admins pick one of eight colours, or the default, for a
-  group's avatar in the Details panel. The change shows live for everyone, in
-  the sidebar, the chat header, the command palette and the muted list.
-- `Room.color` (migration `chat/0010_room_color`, no data change), a `color`
-  key in room JSON and frames, and the `color` action of the group endpoint.
-- `room_read` inbox frame carries `read_at`, the time the room was marked read.
-- Tests in `chat/test_fanout.py`.
+- Command palette (Phase 10e): ⌘K or Ctrl+K on the chat page searches your
+  chats, people and the messages you can see. Slash commands in the composer:
+  `/clear`, `/invite`, `/leave` and `/me`.
+- Clear history can also delete your own messages for everyone.
+- Keyboard shortcuts sheet on ? and in the account menu (Phase 11b).
+- Group colours: admins pick one of eight colours for a group's avatar
+  (Phase 11b).
+
+### Changed
+- A new message costs 8 database queries instead of about 305 in a 50-member
+  group, and inbox sends go out together (Phase 11d).
+- Polish (Phase 11c): contrast in the Slate and Paper palettes, a 44 px back
+  button on phones, day dividers that relabel at midnight, a live "Added to"
+  announcement, and fresh README screenshots.
+
+### Fixed
+- Unread and "@" badges now clear in your other tabs and devices when you read
+  a chat (Phase 11c) or clear its history (Phase 11e).
+- Counts that arrive out of order no longer bring back a badge you cleared
+  (Phase 11d).
+
+## Phase 11e: badges after clearing a chat
 
 ### Fixed
 - Clearing a chat's history now clears its unread and "@" badges in your other
@@ -28,12 +42,18 @@ with [Keyboard shortcuts](./docs/screens.md#keyboard-shortcuts) and
   clearer's inbox sockets now get a `room_refresh` as well, so they refetch
   the row. Nobody else is told.
 
-### Changed
+## Phase 11d: faster fan-out
+
 Faster fan-out: a new message costs far fewer database queries and inbox
 sends run together. Start with
 [Inbox socket](./docs/websocket-protocol.md#inbox-socket) and
 [Scaling notes](./docs/architecture.md#scaling-notes).
 
+### Added
+- `room_read` inbox frame carries `read_at`, the time the room was marked read.
+- Tests in `chat/test_fanout.py`.
+
+### Changed
 - Each member's unread and mention counts for a new message come from one
   query (`presence.room_counts_for_users`), and go in their `inbox.message`
   event as `counts`. Inbox sockets no longer query per message. Frame shapes
@@ -52,6 +72,22 @@ sends run together. Start with
   `room_summaries_for_users` 860 to 67 ms. The first room frame now arrives
   about 60 ms later (131 vs 71 ms). Async inbox and room delivery is a
   follow-up.
+
+## Phase 11b: shortcuts sheet and group colours
+
+Adds a keyboard shortcuts sheet and a colour for each group's avatar. Start
+with [Keyboard shortcuts](./docs/screens.md#keyboard-shortcuts) and
+[Group details](./docs/screens.md#group-details).
+
+### Added
+- Keyboard shortcuts sheet: press ? on the chat page (outside a text box), or
+  pick Keyboard shortcuts in the account menu. It lists every shortcut the app
+  has. Escape or × closes it.
+- Group colours: admins pick one of eight colours, or the default, for a
+  group's avatar in the Details panel. The change shows live for everyone, in
+  the sidebar, the chat header, the command palette and the muted list.
+- `Room.color` (migration `chat/0010_room_color`, no data change), a `color`
+  key in room JSON and frames, and the `color` action of the group endpoint.
 
 ## Phase 11c: polish backlog
 
