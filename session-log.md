@@ -70,7 +70,7 @@
 | #38 | dev-polish-backlog | Phase 11c: polish backlog (into `dev`) |
 | #39 | dev → master | Sync (no tag); dev fast-forwarded to master 11f65d7 |
 | #40 | dev-perf-fanout | Phase 11d: faster fan-out (into `dev`) |
-| #41 | dev → master | Sync (no tag) |
+| #41 | dev → master | Sync (no tag); dev fast-forwarded to master 4742f38 |
 
 ## Key decisions
 
@@ -226,7 +226,7 @@ Decided after P10d (29 Nov 2026):
    segno inline-SVG QR, TOTP code also accepted on /account/recover/;
    needs database-designer; builders backend, frontend, devops).
 3. P10e command palette — MERGED into `dev` (#35), not yet released.
-   P11b shortcuts sheet and group colours — MERGED into `dev` (#36, 2 Dec), not yet released. P11c polish backlog — MERGED into `dev` (#38, 2 Dec); sync #39 merged, dev = master 11f65d7. P11d faster fan-out — MERGED into `dev` (#40, 2 Dec); sync #41 open. Follow-ups: async room/inbox delivery (shared sync thread), clear-chat badge in other tabs.
+   P11b shortcuts sheet and group colours — MERGED into `dev` (#36, 2 Dec), not yet released. P11c polish backlog — MERGED into `dev` (#38, 2 Dec); sync #39 merged, dev = master 11f65d7. P11d faster fan-out — MERGED into `dev` (#40, 2 Dec); sync #41 merged 3 Dec, dev = master 4742f38. Follow-ups: async room/inbox delivery (shared sync thread), clear-chat badge in other tabs.
 4. P11 polish: shortcuts help, group colours (8 presets), and the "worth
    doing" backlog (badge/preview contrast in Slate/Paper, clearing counts
    across tabs, 44 px phone back button, mute without JS, README shots).
