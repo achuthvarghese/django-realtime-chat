@@ -29,6 +29,10 @@
 - One fresh orchestrator session per phase, started by the user in their
   claude.ai project; it reads CLAUDE.md and this log. Agent models: Opus
   plan/audit, Sonnet build/review, Haiku docs.
+- After **every** merged PR (phase, release, hotfix), update this branch
+  right away and mirror it into the project library (`/mnt/project-files/`,
+  plus master's Claude files under `repo-claude/`). An hourly scheduled task
+  in the "Copy memory files into project library" thread backs this up.
 
 ## Pull request history
 
@@ -71,8 +75,13 @@
 | #39 | dev → master | Sync (no tag); dev fast-forwarded to master 11f65d7 |
 | #40 | dev-perf-fanout | Phase 11d: faster fan-out (into `dev`) |
 | #41 | dev → master | Sync (no tag); dev fast-forwarded to master 4742f38 |
+| #42 | claude/project-thread-f54o22 | Record step after every merged PR + project library sync (into `dev`) |
 
 ## Key decisions
+
+- **Memory sync (2026-12-03, PR #42):** Avk asked that `claude-memory` be
+  updated after every merge and copied to the project library every time.
+  Written into CLAUDE.md step 9 and its "Project library" paragraph.
 
 - **Branching (2026-12-01, PR #34):** history analysis (PRs #1–#32, merge
   commits, push feed) showed features went straight into `master` and `dev`
