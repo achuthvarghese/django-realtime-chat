@@ -4,6 +4,27 @@ Changes are grouped by rework phase. Each phase lands as its own pull request
 into `dev`, and a release takes `dev` into `master` (see
 [docs/branching.md](./docs/branching.md)).
 
+## Unreleased
+
+## Phase 13: async delivery
+
+### Changed
+- `ChatConsumer` and `InboxConsumer` are async. Database work runs in short
+  sync calls; sending, group joins and every channel layer event handler no
+  longer wait for the one thread Channels runs database work on, so a busy
+  room doesn't delay other sockets' frames. Frame shapes, close codes, error
+  texts and per-socket order are unchanged.
+- A new message is saved in one call and its room frames go out before the
+  second call works out everyone's counts and notifications.
+- Edits and deletes send their room-list refreshes together instead of one
+  blocking send per person.
+- Measurements: see PR.
+
+### Fixed
+- A locked database right after a message was saved (marking the room read)
+  closed the sender's socket and the message reached nobody live. It is now
+  logged and the message is delivered.
+
 ## v1.3.0 (2026-12-03)
 
 Adds a command palette with message search and slash commands, a keyboard

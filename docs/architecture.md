@@ -82,14 +82,17 @@ sequenceDiagram
     participant IB as Arjun's inbox socket
 
     A->>CC: {"type": "save_message", "message": "hi"}
-    CC->>DB: create Message, visible to all members
-    CC->>DB: mark Maya's ReadState
+    CC->>DB: call A: membership, rate limit, create Message, visible to all members
     CC->>CL: group_send chat_room_<id>
     CL-->>A: save_message
     CL-->>B: save_message
+    CC->>DB: call B: mark Maya's ReadState, every member's counts, notifications
     CC->>CL: group_send inbox_user_<id> for each member, all together
     CL-->>IB: room_activity (with Arjun's unread and mention counts, worked out by CC)
 ```
+
+The room frames go out between the two database calls, so they never wait
+for the counts (see [Async consumers](#async-consumers)).
 
 Edits and deletes follow the same path and broadcast `message_updated`,
 then send `room_refresh` to the inboxes of the same people.
@@ -185,7 +188,7 @@ Counts live in `chat/presence.py`:
   to your own messages that you can still see. Groups only; direct chats are
   always 0. `rooms_for` (the page and `GET /chat/rooms/summaries/`) uses it.
 - `room_counts_for_users(room_id, user_pks, group)` gives every listed
-  person's counts for one room in one query. `ChatConsumer.notify_inboxes`
+  person's counts for one room in one query. `ChatConsumer.inbox_events`
   uses it once per new message, so each `inbox.message` event carries its
   member's `counts`, and inbox sockets run no query for them. Each person's
   count is a correlated `COUNT` over at most `COUNT_CAP` rows.
@@ -235,9 +238,10 @@ The server decides who is notified and what it says; the page decides only
 whether this tab shows it.
 
 1. `handle_save_message` loads the room's `Membership` rows with their users
-   (one query, inside the save transaction) and, after the room and inbox
-   frames, calls `notifications.notify_new_message`. After commit,
-   `for_new_message` picks the candidates: the other member of a direct chat
+   (one query, inside the save transaction). In the second database call,
+   after the room frames, `notifications.new_message_events` runs
+   `for_new_message` (its events are sent after the inbox updates, so a
+   socket gets `room_activity` first). `for_new_message` picks the candidates: the other member of a direct chat
    unless they muted it, or in a group the mentioned members and the
    replied-to author who can still see the original (muted groups included).
    It drops the author, loads the candidates' `Preference` rows in one query
@@ -250,9 +254,10 @@ whether this tab shows it.
    queries).
 3. `send` checks the rate limits with `core/ratelimit.py` in two batched
    rounds (`hit_many`: the sender cap for everyone, then the overall cap for
-   the ones under it), then sends `{"type": "inbox.notify", "data": <frame>}`
-   to each recipient's inbox group, all together with
-   `realtime.send_to_inboxes`. `InboxConsumer.inbox_notify` forwards `data`
+   the ones under it), then builds `{"type": "inbox.notify", "data": <frame>}`
+   for each recipient (`events_for`); the consumer sends them to the inbox
+   groups all together with `realtime.asend_to_inboxes` (`send` does both
+   steps for sync callers). `InboxConsumer.inbox_notify` forwards `data`
    as the `notify` frame (see [websocket-protocol.md](./websocket-protocol.md#notifications-in-the-browser)).
    A failed build or send is logged and skipped.
 
@@ -529,6 +534,65 @@ plain CSS and JavaScript:
 The only external resource is Google Fonts (Sora, Manrope, JetBrains Mono),
 each with a system-font fallback. See [design-system.md](./design-system.md).
 
+## Async consumers
+
+Channels runs every synchronous consumer, and every `database_sync_to_async`
+call, on one shared thread (`thread_sensitive=True`, the default). With sync
+consumers a slow handler in one room made every other socket wait, even for
+frames that need no database. Since Phase 13 `ChatConsumer` and
+`InboxConsumer` are `AsyncWebsocketConsumer`s split in two layers:
+
+- **Async layer** (`connect`, `receive`, `flush`, the event handlers such as
+  `chat_response`, `membership_revoked`, `room_deleted`, `session_revoked` and
+  all `inbox_*`): only sends and group joins. No database, no
+  `async_to_sync`. `InboxConsumer.inbox_message` no longer has a fallback
+  that counted unread messages itself: the one producer always sends
+  `counts`.
+- **Sync core** (`ChatConsumer.handle_frame` and the `handle_*` methods,
+  `InboxConsumer.open`, `close_and_list`, `ping`): the old handler bodies,
+  called through `database_sync_to_async`. They send nothing. A core call
+  returns an *outbox*, a list of `("json", frame)`, `("room", event)`,
+  `("inboxes", [(user pk, event), ...])`, `("close", code)` and
+  `("then", function)` items that `flush` sends in order.
+
+How a frame runs:
+
+1. `receive` parses the JSON (bad JSON is answered without the database).
+2. One sync call checks membership on every frame, applies the write rate
+   limit and runs the handler. Errors, `clear_room`, edits and deletes need
+   nothing more; `transaction.atomic` blocks and the `on_commit` sends queued
+   inside them stay within that one call and never span an `await`.
+3. `save_message` makes two calls. Call A saves the message and returns the
+   room frames and a `then` item. `flush` sends the room frames, then starts
+   call B in the background: mark the room read for the sender (guarded: a
+   locked database is logged, not fatal), work out every member's counts and
+   build the notifications. Its inbox events are sent with
+   `realtime.asend_to_inboxes`, the `room_activity` events first and then the
+   notifications. A failure in B is logged and skipped; the message is
+   already saved and shown. Running B in the background lets the sender's own
+   echo through at once. A socket's calls B run in the order queued, and
+   `disconnect` waits for the last.
+4. The inbox socket connects with one call (record the connection, list the
+   contacts and who is online), and disconnects with one; the presence frames
+   to the contacts go out together.
+
+`ChatConsumer.connect` keeps join-then-check: it joins the user group and the
+room group, and only then checks membership (one sync call); a removal or a
+session revoke in between reaches the socket as an event right after
+`accept`. Refusals use the same codes as before (`4401`, `4403`, `4404`).
+
+`thread_sensitive` stays `True`: the database connection belongs to that
+thread (SQLite and the `IMMEDIATE` transaction mode in particular), so
+database work stays serialised on it by design. The gain is that nothing else
+queues behind it. One more thing had to go: `AsyncConsumer.dispatch` calls
+`aclose_old_connections()` before every frame and event, itself a call on the
+shared thread. `PureDispatchMixin` skips it; `database_sync_to_async` already
+closes stale connections around each call.
+
+For sync code (views, services) that sends, `realtime.send_to_inboxes` and
+`send_to_room` still use `async_to_sync` and must never run on the event loop
+thread; async code uses `asend_to_inboxes` and `asend_to_room`.
+
 ## Scaling notes
 
 - Use Redis (`REDIS_URL`) for the channel layer as soon as more than one
@@ -540,11 +604,11 @@ each with a system-font fallback. See [design-system.md](./design-system.md).
   use one grouped query per page load. Each new message needs one query for
   every member's counts (`room_counts_for_users`), and each inbox socket runs
   none; every count is capped at 100 rows.
-- A new message's counts are worked out for every member before the room
-  frames go out, from the sender's handler. Measured with 50 members, 2 tabs
-  each and real Redis, the first room frame arrived about 60 ms later than
-  before, and the last one sooner. Moving inbox and room delivery to async
-  code is a follow-up.
+- Both consumers are async (see [Async consumers](#async-consumers)), so a
+  busy room no longer delays other sockets' frames: sending needs no turn on
+  the one thread Channels runs database work on. A new message's room frames
+  go out before its counts are worked out. Measurements: see the Phase 13
+  pull request.
 - The `react` rate limit lives in the Django cache. With `REDIS_URL` set the
   cache is Redis, shared by every process, so each user has one window;
   without it the cache is in-memory per process (see

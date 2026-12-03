@@ -329,6 +329,12 @@ database change commits, in the order they were queued, and never if it rolls
 back. Removing someone sends the group event, then closes their sockets, then
 sends `room_updated`. A failed send is logged and skipped.
 
+Ordering: a socket receives frames in the order the server sent them. A
+`save_message` sends the room frames first, then the inbox `room_activity`
+events (with the counts), then any `notify` frame, so a room socket's
+`save_message` never waits for the counts. Frames to different sockets have no
+order between them.
+
 ### `save_message` (to members, see above)
 
 ```json
