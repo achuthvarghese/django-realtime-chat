@@ -20,9 +20,17 @@ into `dev`, and a release takes `dev` into `master` (see
   blocking send per person.
 - Typing frames no longer wait for the shared database thread: membership is
   kept in memory and re-checked every 5 seconds at most.
-- Inbox group sends are bounded (20 at once across the process), so a mass disconnect with Redis
-  no longer exhausts the connection pool.
-- Measurements: see PR.
+- Inbox group sends are bounded (20 at once across the process), and the
+  channel layer's Redis pool allows 1,000 connections (`REDIS_MAX_CONNECTIONS`,
+  redis-py's default is 100), so about 150 tabs closing at once no longer
+  fail with "Too many connections". In such a burst a contact may still miss
+  an offline `presence` frame now and then; the 30-second ping snapshot fixes
+  it.
+- Measured with 50 members, 2 tabs each and Redis: a new message reaches the
+  other members' room sockets in about 16 ms instead of 70 ms (last room frame
+  93 to 23 ms, last inbox frame 166 to about 125 ms); typing in another room
+  while a big group sends @all arrives in about 18 ms instead of 149 ms.
+  Queries per message are unchanged.
 
 ### Fixed
 - A locked database right after a message was saved (marking the room read)

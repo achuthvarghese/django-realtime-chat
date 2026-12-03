@@ -358,6 +358,12 @@ waits up to 5 seconds on each blocking pop, and redis-py 8 times out a read at
 5 seconds by default. An idle socket could then fail with `TimeoutError`. Keep
 the socket timeout above the blocking pop when you change either.
 
+**Redis pool size.** The channel layer's connection pool allows 1,000
+connections (`REDIS_MAX_CONNECTIONS`); redis-py's default of 100 raised "Too
+many connections" when about 150 async sockets closed at once. In that burst a
+contact can occasionally miss one `presence` offline frame; the inbox `ping`
+snapshot (every 30 seconds) corrects it.
+
 ## Recovery codes
 
 `account/recovery.py` holds the logic; the data is described in
