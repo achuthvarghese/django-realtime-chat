@@ -2,6 +2,7 @@
 (room_counts_for_users), batched inbox sends, batched rate limits and a
 bounded room_summaries_for_users."""
 
+import asyncio
 from datetime import timedelta
 from unittest import mock
 
@@ -146,7 +147,7 @@ class TestInboxEventCarriesCounts:
 
         consumer = InboxConsumer()
         consumer.user = maya
-        consumer.send = mock.Mock()
+        consumer.send = mock.AsyncMock()
         event = {
             "type": "inbox.message",
             "room": str(group.id),
@@ -158,7 +159,7 @@ class TestInboxEventCarriesCounts:
             "counts": [3, 1],
         }
         with CaptureQueriesContext(connection) as ctx:
-            consumer.inbox_message(event)
+            asyncio.run(consumer.inbox_message(event))
         assert ctx.captured_queries == []
         frame = consumer.send.call_args.kwargs["text_data"]
         assert '"unread": 3' in frame and '"mentions": 1' in frame

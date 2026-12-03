@@ -620,13 +620,20 @@ class TestSaveMessageQueryBudget:
         consumer.user = sender
         consumer.room = room
         consumer.room_group_name = "g"
-        consumer.channel_layer = mock.Mock(group_send=mock.AsyncMock())
-        consumer.send = mock.Mock()
+        consumer.out = []
         sent = []
-        with inbox_sends(lambda pk, event: sent.append(pk)):
-            with CaptureQueriesContext(connection) as ctx:
-                with self.on_commit(execute=True):
-                    consumer.handle_save_message({"message": text})
+        with CaptureQueriesContext(connection) as ctx:
+            with self.on_commit(execute=True):
+                consumer.handle_save_message({"message": text})
+                for kind, value in consumer.out:
+                    if kind == "then":  # the second sync call of the save
+                        for kind, events in value():
+                            assert kind == "inboxes"
+                            sent += [
+                                pk
+                                for pk, event in events
+                                if event["type"] == "inbox.notify"
+                            ]
         return len(ctx.captured_queries), sent
 
     def test_flat_with_members(
