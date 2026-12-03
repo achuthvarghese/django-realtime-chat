@@ -23,7 +23,7 @@ flowchart BT
 | `dev` | Finished work waiting for the next release | Feature branches, by pull request | `master`, at a release |
 | `dev-<feature>` | One feature, phase or fix, with a descriptive name (`dev-start-chats`, not counters) | Off the latest `dev` | `dev`, by one pull request |
 | `dev-<feature>-<role>` | One builder's part of a team phase (`-backend`, `-frontend`, `-devops`, `-docs`) | Off its `dev-<feature>` | Its `dev-<feature>`, merged by the lead |
-| `claude-memory` | Claude Code session records only. Orphan, no code. | Nothing | Never merged, never a pull request |
+| `claude-memory` | Claude Code session records only. Orphan, no code. | Nothing (updated by Claude after every merged PR) | Never merged, never a pull request |
 
 ## Day to day
 
