@@ -26,7 +26,7 @@ from chat.presenters import (
     message_data,
     reactions_for_message,
 )
-from chat.realtime import inbox_group, room_group, user_group
+from chat.realtime import inbox_group, room_group, send_to_inboxes, user_group
 from core import ratelimit
 
 MAX_MESSAGE_LENGTH = 4000
@@ -491,22 +491,36 @@ class ChatConsumer(WebsocketConsumer):
         The room list never shows quotes, so `reply_to` is always null here
         (and the original's text can't reach anyone who can't see it).
 
-        The event carries what each inbox needs to work out its own counts
-        and `for_you` without loading the room: the room type, who was
+        Each member's unread and mention counts are worked out here, once
+        for everyone in a few set-based queries, and go in that member's
+        event, so their inbox sockets (often several tabs each) don't each
+        query the database. The event also carries the room type, who was
         mentioned and whose message this replies to, if they can see it
-        (server-side only)."""
+        (server-side only), for `for_you`. All the sends go out together."""
+        group = self.room.type == Room.RoomTypes.GROUP
+        counts = presence.room_counts_for_users(
+            self.room.id, [member.pk for member in members], group
+        )
         data = {**message_data(message, mentions=mention_list), "reply_to": None}
         event = {
             "type": "inbox.message",
             "room": str(self.room.id),
-            "group": self.room.type == Room.RoomTypes.GROUP,
+            "group": group,
             "author": self.user.pk,
             "mentioned": [user.pk for user in mentioned],
             "reply_to_author": reply_to_author,
             "data": data,
         }
-        for member in members:
-            async_to_sync(self.channel_layer.group_send)(inbox_group(member.pk), event)
+        send_to_inboxes(
+            [
+                (
+                    member.pk,
+                    {**event, "counts": counts.get(member.pk, (0, 0))},
+                )
+                for member in members
+            ],
+            layer=self.channel_layer,
+        )
 
     def handle_read(self, payload):
         # A busy database (SQLite locked) shouldn't close the socket: the
@@ -790,7 +804,10 @@ class InboxConsumer(WebsocketConsumer):
     def inbox_room_read(self, event):
         """This user read the room in another tab or device: clear its
         badge here too."""
-        self.send(text_data=json.dumps({"type": "room_read", "room": event["room"]}))
+        frame = {"type": "room_read", "room": event["room"]}
+        if event.get("read_at"):
+            frame["read_at"] = event["read_at"]
+        self.send(text_data=json.dumps(frame))
 
     def inbox_room_refresh(self, event):
         """A message in the room was edited or deleted: refetch its row."""
@@ -801,11 +818,14 @@ class InboxConsumer(WebsocketConsumer):
 
     def inbox_message(self, event):
         """New message in one of this user's rooms: their capped counts for
-        it (at most three small queries; the room isn't loaded) and whether
-        it's for them."""
-        unread, mention_count = presence.room_counts(
-            self.user, uuid.UUID(event["room"]), bool(event.get("group"))
-        )
+        it (worked out by the sender, see notify_inboxes; counted here only
+        for an event without them) and whether it's for them."""
+        if "counts" in event:
+            unread, mention_count = event["counts"]
+        else:
+            unread, mention_count = presence.room_counts(
+                self.user, uuid.UUID(event["room"]), bool(event.get("group"))
+            )
         self.send(
             text_data=json.dumps(
                 {

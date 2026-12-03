@@ -8,6 +8,7 @@ Services that change the database inside a transaction use the
 and skipped so it can't break the request.
 """
 
+import asyncio
 import logging
 
 from asgiref.sync import async_to_sync
@@ -43,6 +44,35 @@ def send_to_inbox(user_pk, event):
     layer = get_channel_layer()
     if layer is not None:
         async_to_sync(layer.group_send)(inbox_group(user_pk), event)
+
+
+def send_to_inboxes(events, layer=None):
+    """Send each (user pk, event) to that user's inbox sockets, all at once:
+    one hop into the event loop and the group sends run together, instead
+    of one blocking round trip per user. The sends run concurrently, so
+    pass at most one event per user when order matters. A failed send is
+    logged and skipped; returns how many failed."""
+    layer = layer or get_channel_layer()
+    if layer is None or not events:
+        return 0
+
+    async def send_all():
+        return await asyncio.gather(
+            *(layer.group_send(inbox_group(pk), event) for pk, event in events),
+            return_exceptions=True,
+        )
+
+    failed = 0
+    for (pk, event), result in zip(events, async_to_sync(send_all)()):
+        if isinstance(result, BaseException):
+            failed += 1
+            logger.warning(
+                "Couldn't send %s to user %s (%s)",
+                event.get("type"),
+                pk,
+                type(result).__name__,
+            )
+    return failed
 
 
 def frame_event(data, visible_to=None):
