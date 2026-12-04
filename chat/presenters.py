@@ -76,6 +76,7 @@ def _summary_row(
     muted=False,
     last_kind="",
     last_name="",
+    last_whisper=False,
 ):
     """One sidebar row. `room.members` must be prefetched."""
     members = list(room.members.all())
@@ -97,6 +98,9 @@ def _summary_row(
         # author's display name; "" when there is no message.
         "last_kind": last_kind or "",
         "last_name": last_name or "",
+        # The last message is a whisper the viewer can see (the preview may
+        # read "Whisper: ...").
+        "last_whisper": bool(last_whisper),
         "unread": unread,
         # Unread messages that mention the user or reply to them (groups).
         "mentions": mentions,
@@ -145,6 +149,7 @@ def rooms_for(user, room_ids=None):
         last_first=Subquery(visible.values("user__first_name")[:1]),
         last_last=Subquery(visible.values("user__last_name")[:1]),
         last_username=Subquery(visible.values("user__username")[:1]),
+        last_whisper=Subquery(visible.values("whisper")[:1]),
         muted=_muted_by(OuterRef("pk"), user),
     )
     rooms = list(rooms)
@@ -160,6 +165,7 @@ def rooms_for(user, room_ids=None):
             muted=room.muted,
             last_kind=room.last_kind,
             last_name=_full_name(room.last_first, room.last_last, room.last_username),
+            last_whisper=room.last_whisper,
         )
         for room in rooms
     ]
@@ -209,6 +215,7 @@ def room_summaries_for_users(room_id, users):
         "message__user__first_name",
         "message__user__last_name",
         "message__user__username",
+        "message__whisper",
     )
     tail = list(
         _visible_messages(room_id)
@@ -264,9 +271,17 @@ def room_summaries_for_users(room_id, users):
         muted=_muted_by(room_id, OuterRef("pk"))
     )
     for viewer in viewers:
-        _id, content, created_at, author_id, kind, first, last, username = latest.get(
-            viewer.pk, (None, None, None, None, "", "", "", "")
-        )
+        (
+            _id,
+            content,
+            created_at,
+            author_id,
+            kind,
+            first,
+            last,
+            username,
+            whisper,
+        ) = latest.get(viewer.pk, (None, None, None, None, "", "", "", "", False))
         summaries[viewer.pk] = _jsonable(
             _summary_row(
                 room,
@@ -278,6 +293,7 @@ def room_summaries_for_users(room_id, users):
                 muted=viewer.muted,
                 last_kind=kind,
                 last_name=_full_name(first, last, username),
+                last_whisper=whisper,
             )
         )
     return summaries
@@ -444,7 +460,37 @@ def mentions_data(users):
     return [{"user": u.username, "name": display_name(u)} for u in users]
 
 
-def message_data(message, reply_visible=None, reactions=None, mentions=None):
+def whisper_people(messages):
+    """{message id: [{"username", "name"}]} for the whispers among
+    `messages` (the recipient snapshot, ordered by display name; the sender
+    isn't in it), in one query. Other messages are left out. A whisper whose
+    recipients were all deleted maps to []."""
+    ids = [m.pk for m in messages if m.whisper]
+    if not ids:
+        return {}
+    rows = Message.whisper_to.through.objects.filter(message_id__in=ids).values_list(
+        "message_id", "user__username", "user__first_name", "user__last_name"
+    )
+    result = {pk: [] for pk in ids}
+    for message_id, username, first, last in rows:
+        result[message_id].append(
+            {"username": username, "name": _full_name(first, last, username)}
+        )
+    for people in result.values():
+        people.sort(key=lambda p: (p["name"].lower(), p["username"].lower()))
+    return result
+
+
+def whisper_list(users):
+    """The `whisper_to` list for recipient users, ordered by display name."""
+    people = [{"username": u.username, "name": display_name(u)} for u in users]
+    people.sort(key=lambda p: (p["name"].lower(), p["username"].lower()))
+    return people
+
+
+def message_data(
+    message, reply_visible=None, reactions=None, mentions=None, whisper_to=None
+):
     """The shape sent to the browser for one message (also used over the
     WebSocket; see docs/websocket-protocol.md).
 
@@ -457,7 +503,15 @@ def message_data(message, reply_visible=None, reactions=None, mentions=None):
     reactions_for_messages); None means none, as for a new message.
     `mentions` is the message's `mentions` list (see mentions_for_messages
     and mentions_data); None means none. Deleted and system messages always
-    get [] for both."""
+    get [] for both.
+
+    `whisper_to` is the whisper's recipient list (see whisper_people,
+    whisper_list); the result's `whisper_to` is null for a normal message
+    and that list for a whisper (deleted ones keep it, so the tombstone keeps
+    its style). Left None for a whisper it is loaded here with one query, so
+    callers building lists should pass it."""
+    if message.whisper and whisper_to is None:
+        whisper_to = whisper_people([message]).get(message.pk, [])
     if reply_visible is None:
         reply_visible = getattr(message, "reply_visible", False)
     name = display_name(message.user)
@@ -471,6 +525,7 @@ def message_data(message, reply_visible=None, reactions=None, mentions=None):
         "edited": message.edited_at is not None and not message.is_deleted,
         "deleted": message.is_deleted,
         "kind": message.kind,
+        "whisper_to": (whisper_to or []) if message.whisper else None,
         "reply_to": reply_data(message, bool(reply_visible)),
         "reactions": (
             []

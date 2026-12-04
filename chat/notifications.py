@@ -160,6 +160,8 @@ def for_new_message(room, message, memberships, mentioned, reply_to_author):
         if message.is_action
         else message.content
     )
+    if message.whisper:
+        text = f"Whisper: {text}"
     tag = f"room:{room.id}"
     results = []
     for pk, kind in reasons.items():

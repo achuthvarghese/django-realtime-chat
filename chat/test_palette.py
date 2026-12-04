@@ -134,6 +134,7 @@ class TestSearch:
                 "name": "Arjun Kumar",
                 "initials": "AK",
                 "kind": "text",
+                "whisper_to": None,
                 "excerpt": "Deploy window is 14:00",
                 "created_at": message.created_at.isoformat(),
                 "url": f"/chat/?room={dm.id}&message={message.id}",

@@ -104,6 +104,69 @@ def create_group_room(creator, name, usernames):
     return room
 
 
+# Whispers
+
+WHISPER_ONLY_GROUPS = "Whispers are for groups"
+WHISPER_UNKNOWN = "You can only whisper to people in this chat"
+WHISPER_EVERYONE = "Send it as a normal message"
+WHISPER_REPLY_SAME = "Replies to a whisper go to the same people"
+# A reply to a whisper whose other people have all left the chat.
+WHISPER_NOBODY = "You can't reply to that message"
+MAX_USERNAME_LENGTH = 150
+
+
+class WhisperError(ValueError):
+    """A whisper that cannot be sent; the text is one of the fixed messages
+    above and is what the sender sees."""
+
+
+def resolve_whisper(room, sender, members, names, original=None):
+    """The recipients of a message to be sent in `room` by `sender`: a list
+    of users (never including the sender), or None for a normal message.
+    `members` are the room's current members (the sender included), `names`
+    the frame's `whisper_to` (anything; None or [] means none) and `original`
+    the message being replied to, if any.
+
+    A reply to a whisper is always a whisper to the same people (the
+    original's sender and recipients, minus the replier, who are still
+    members); `names`, when given, must name exactly them. Otherwise the
+    names must be usernames of current members other than the sender: the
+    sender's own name is ignored, duplicates collapse, at least one person
+    must remain and they can't be every other member. Raises WhisperError."""
+    if names is not None and not isinstance(names, list):
+        raise WhisperError(WHISPER_UNKNOWN)
+    if names and (
+        len(names) > MAX_GROUP_MEMBERS
+        or any(not isinstance(n, str) or len(n) > MAX_USERNAME_LENGTH for n in names)
+    ):
+        raise WhisperError(WHISPER_UNKNOWN)
+    reply_to_whisper = original is not None and original.whisper
+    if not names and not reply_to_whisper:
+        return None
+    if room.type != Room.RoomTypes.GROUP:
+        raise WhisperError(WHISPER_ONLY_GROUPS)
+
+    others = {m.username: m for m in members if m.pk != sender.pk}
+    wanted = list(dict.fromkeys(n for n in (names or []) if n != sender.username))
+
+    if reply_to_whisper:
+        people = set(original.whisper_to.values_list("pk", flat=True))
+        people.add(original.user_id)
+        people.discard(sender.pk)
+        same = [m for m in members if m.pk in people]
+        if not same:
+            raise WhisperError(WHISPER_NOBODY)
+        if names and set(wanted) != {m.username for m in same}:
+            raise WhisperError(WHISPER_REPLY_SAME)
+        return same
+
+    if not wanted or any(n not in others for n in wanted):
+        raise WhisperError(WHISPER_UNKNOWN)
+    if len(wanted) == len(others):
+        raise WhisperError(WHISPER_EVERYONE)
+    return [others[n] for n in wanted]
+
+
 # Mute
 
 # "Unmute selected" takes at most this many room ids per request.
