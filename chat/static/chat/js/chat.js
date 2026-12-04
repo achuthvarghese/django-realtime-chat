@@ -125,6 +125,27 @@
     const scrollToEnd = () => { scroller.scrollTop = scroller.scrollHeight; };
     const speaker = (data) => (data.user === me ? "You" : data.name || data.user);
 
+    // Whispers: `whisper_to` is [{username, name}] (the recipients, not the
+    // sender) or null. Only the sender and those people ever get the message.
+    const whisperList = (data) => (Array.isArray(data && data.whisper_to) ? data.whisper_to.filter((w) => w && typeof w.username === "string") : []);
+    const isWhisper = (data) => !!data && Array.isArray(data.whisper_to);
+    const whisperKey = (data) => (isWhisper(data) ? whisperList(data).map((w) => w.username).join("|") : "");
+    const whoName = (w) => w.name || w.username;
+    // "Whisper to A, B"; as a recipient: "Whisper to you, B".
+    function whisperLabel(data) {
+        const list = whisperList(data);
+        const names = list.filter((w) => w.username !== me).map(whoName);
+        const parts = list.some((w) => w.username === me) ? ["you", ...names] : names;
+        return parts.length ? `Whisper to ${parts.join(", ")}` : "Whisper";
+    }
+    // The other people in a whisper's audience (a reply goes to them): the
+    // sender, unless that is you, and the recipients except you.
+    const whisperAudience = (data) =>
+        [
+            ...(data.user === me ? [] : [data.name || data.user]),
+            ...whisperList(data).filter((w) => w.username !== me).map(whoName),
+        ].sort((a, b) => a.localeCompare(b));
+
     // Mentions: the server lists who a message mentions (`mentions`:
     // [{user, name}], current members only). Only those are highlighted,
     // found the way chat/mentions.py finds them: "@" not right after a
@@ -230,6 +251,8 @@
             ["react", "React", `React to ${who}`],
             ["reply", "Reply", `Reply to ${who}`],
         ];
+        // Whisper: starts "/whisper @name " in the composer (groups, others' messages).
+        if (!isDirect && data.user !== me) items.push(["whisper", "Whisper", `Whisper to ${who}`]);
         if (data.user === me) items.push(null, ["edit", "Edit", "Edit your message"], ["delete", "Delete", "Delete your message"]);
         const bar = document.createElement("span");
         bar.className = "msg__actions";
@@ -519,11 +542,13 @@
             prev.kind !== "action" &&
             !isAction &&
             prev.user === data.user &&
+            whisperKey(prev) === whisperKey(data) &&
+            isWhisper(prev) === isWhisper(data) &&
             date - prevDate < GROUP_GAP_MS &&
             !data.reply_to; // a reply always starts a new group
 
         const row = document.createElement("div");
-        row.className = "msg" + (continues ? " msg--cont" : "") + (isAction ? " msg--action" : "") + (mine ? " msg--mine" : "") + (forYou(data) ? " msg--for-you" : "");
+        row.className = "msg" + (continues ? " msg--cont" : "") + (isAction ? " msg--action" : "") + (mine ? " msg--mine" : "") + (forYou(data) ? " msg--for-you" : "") + (isWhisper(data) ? " msg--whisper" : "");
         row.dataset.id = data.id;
         row.tabIndex = -1;
 
@@ -558,6 +583,13 @@
             who.className = "visually-hidden";
             who.textContent = speaker(data) + ": ";
             body.append(who);
+        }
+        if (isWhisper(data)) {
+            // Real text for screen readers; a run of whispers to the same people says it once.
+            const label = document.createElement("p");
+            label.className = "msg__whisper" + (continues ? " visually-hidden" : "");
+            label.textContent = whisperLabel(data);
+            body.append(label);
         }
         if (data.reply_to && !data.deleted) body.append(buildQuote(data.reply_to));
         const text = document.createElement("span");
@@ -719,6 +751,7 @@
             data = { ...data, reactions: messages[index].reactions };
         }
         if (!data.kind) data = { ...data, kind: messages[index].kind };
+        if (data.whisper_to === undefined) data = { ...data, whisper_to: messages[index].whisper_to };
         messages[index] = data;
         if (data.deleted && receipt && receipt.message === data.id) {
             scheduleReceipt();
@@ -837,6 +870,12 @@
 
     function receiptLabel() {
         if (!isGroupRoom) return "Seen";
+        // A whisper's "everyone" is its audience: name them instead.
+        const target = messages.find((m) => m.id === receipt.message);
+        if (isWhisper(target) && receipt.everyone) {
+            const names = receipt.seen_by.map((e) => e.name || e.username).sort((a, b) => a.localeCompare(b));
+            return names.length === 2 ? "Seen by both" : `Seen by ${names.join(", ")}`;
+        }
         return receipt.everyone ? "Seen by everyone" : `Seen by ${receipt.seen_by.length}`;
     }
 
@@ -1458,7 +1497,10 @@
 
     const toast = document.getElementById("chat-toast");
     let toastTimer = null;
-    function showToast(text, { persist = false, action = null } = {}) {
+    function showToast(text, { persist = false, action = null, error = false } = {}) {
+        // A refusal is announced at once (alert) and marked with a danger edge.
+        toast.setAttribute("role", error ? "alert" : "status");
+        toast.classList.toggle("chat-toast--error", error);
         toast.replaceChildren(document.createTextNode(text));
         if (action) {
             const button = document.createElement("button");
@@ -1470,7 +1512,7 @@
         }
         toast.hidden = false;
         clearTimeout(toastTimer);
-        if (!persist) toastTimer = setTimeout(() => { toast.hidden = true; }, 4000);
+        if (!persist) toastTimer = setTimeout(() => { toast.hidden = true; }, error ? 7000 : 4000);
     }
     function hideToast() {
         clearTimeout(toastTimer);
@@ -1565,6 +1607,7 @@
                 ) {
                     pendingReply = null;
                 }
+                if (data.user === me && isWhisper(data)) whisperEchoed(data);
                 const stick = nearBottom() || data.user === me;
                 appendMessage(data);
                 // Previews show conversation, not group events (matches the server).
@@ -1607,22 +1650,28 @@
                 applyRoomUpdate(data);
             } else if (data.type === "error") {
                 if (data.for === "react") {
-                    showToast(data.message || "Couldn\u2019t change that reaction.");
+                    showToast(data.message || "Couldn\u2019t change that reaction.", { error: true });
                     refuseOldestToggle();
                     return;
                 }
                 // A refused reply: its original was most likely deleted or
                 // hidden meanwhile, so say so.
-                const refusedReply = data.for === "save_message" && data.code === 400 && pendingReply;
-                showToast(refusedReply ? "You can\u2019t reply to that message \u2014 it was deleted or isn\u2019t available." : data.message);
+                // Whisper refusals say why in the server's own words.
+                const whisperRefusal = data.for === "save_message" && WHISPER_ERROR.test(data.message || "");
+                const refusedReply = data.for === "save_message" && data.code === 400 && pendingReply && !whisperRefusal;
+                showToast(refusedReply ? "You can\u2019t reply to that message \u2014 it was deleted or isn\u2019t available." : data.message, { error: true });
                 // A refused send gives back the reply's text and target.
-                if (data.for === "save_message") restorePendingReply();
+                if (data.for === "save_message") {
+                    restorePendingReply();
+                    restorePendingWhisper(whisperRefusal);
+                }
             }
         });
 
         socket.addEventListener("close", (event) => {
             // Nothing will answer a reply or reaction sent on this socket now.
             pendingReply = null;
+            pendingWhisper.length = 0;
             for (const id of dropToggles()) redrawReactions(id);
             if (gone) return;
             // 4401 signed out, 4403 not a member, 4404 unknown room
@@ -1830,7 +1879,9 @@
     let lastTypingSent = 0;
     input.addEventListener("input", () => {
         const now = Date.now();
-        if (input.value.trim() && now - lastTypingSent > 2500 && socket && socket.readyState === WebSocket.OPEN) {
+        // A whisper is private: no typing frames in whisper mode, a whisper reply or a /whisper line.
+        const quiet = whisper || (replyTarget && replyTarget.whisper) || /^[\s\u200b-\u200d\ufeff]*\//.test(input.value);
+        if (!quiet && input.value.trim() && now - lastTypingSent > 2500 && socket && socket.readyState === WebSocket.OPEN) {
             lastTypingSent = now;
             socket.send(JSON.stringify({ type: "typing" }));
         }
@@ -1916,12 +1967,18 @@
             .map((u) => known.get(u) || { username: u, name: u, initials: initialsOf(u) })
             .sort((a, b) => a.name.localeCompare(b.name));
         if (mention) refreshMention();
+        pruneWhisper();
     });
 
     let mention = null; // { start, end, query, items, active } while open
     let dismissed = null; // "start:query" of a token you closed with Escape
     let slash = null; // { mode, query, items, active } while open
     let slashDismissed = null; // the composer text you closed the command list on
+    let whisper = null; // { users: [{username, name}] } while in whisper mode (this room only)
+    // Whispers sent and not yet echoed or refused, oldest first (the socket answers in order):
+    // { raw, content, users, chip, fromChip, reply }. Echoed: the chip may turn on. Refused: the text comes back.
+    const pendingWhisper = [];
+    const WHISPER_ERROR = /whisper|same people|normal message|people in this chat/i;
 
     // The "@token" the caret is in or right after, or null. A token takes
     // the server's username characters (letters, digits, _ . + - and @ for
@@ -1955,6 +2012,8 @@
         const byName = [];
         for (const m of members) {
             if (m.username === me) continue;
+            // In whisper mode a mention can only be of someone who gets the whisper.
+            if (whisper && !whisper.users.some((u) => u.username === m.username)) continue;
             const name = (m.name || "").toLowerCase();
             if (m.username.toLowerCase().startsWith(query)) byUser.push(m);
             else if (name.startsWith(query) || nameWords(name).some((w) => w.startsWith(query))) byName.push(m);
@@ -2051,6 +2110,7 @@
         { name: "invite", usage: "/invite @name", desc: "Add someone to this group", takesText: true, groupOnly: true },
         { name: "leave", usage: "/leave", desc: "Leave this group", takesText: false, groupOnly: true },
         { name: "me", usage: "/me text", desc: "", takesText: true },
+        { name: "whisper", usage: "/whisper @name text", desc: "Message some people privately", takesText: true, groupOnly: true },
     ];
     const availableCommands = () => COMMANDS.filter((c) => !c.groupOnly || !isDirect);
     const commandsText = (n) => `${n} ${n === 1 ? "command" : "commands"}. Up and down to choose, Enter to select.`;
@@ -2284,6 +2344,8 @@
               ? "\u2191\u2193 choose \u00b7 \u21b5 select \u00b7 Esc close"
               : replyTarget
               ? "Esc cancel reply \u00b7 Shift \u21b5 new line"
+              : whisper
+              ? "Esc stop whispering \u00b7 Shift \u21b5 new line"
               : baseHint;
         if (hint.textContent !== text) hint.textContent = text;
     }
@@ -2302,15 +2364,31 @@
         if (stick) scrollToEnd();
     }
 
+    const replyPrefix = replyBar.querySelector("[data-reply-prefix]");
+    const whisperChip = document.querySelector("[data-whisper-chip]");
+    const whisperNamesEl = whisperChip && whisperChip.querySelector("[data-whisper-names]");
+
+    function renderPlaceholder() {
+        input.placeholder = replyTarget
+            ? `${replyTarget.whisper ? "Whisper reply to" : "Reply to"} ${replyTarget.name}`
+            : whisper
+              ? `Whisper to ${whisper.users.map(whoName).join(", ")}`
+              : basePlaceholder;
+    }
+
     function setReply(data, { announce: say = true, focus = true } = {}) {
-        const name = data.user === me ? "yourself" : data.name || data.user;
-        replyTarget = { id: data.id, user: data.user, name, excerpt: excerptOf(data.message) };
+        const whispered = isWhisper(data);
+        // A reply to a whisper is a whisper to the same people: say who.
+        const name = whispered ? whisperAudience(data).join(", ") || "yourself" : data.user === me ? "yourself" : data.name || data.user;
+        replyTarget = { id: data.id, user: data.user, name, excerpt: excerptOf(data.message), whisper: whispered };
         replyName.textContent = name;
         replyExcerpt.textContent = replyTarget.excerpt;
-        input.placeholder = `Reply to ${name}`;
+        if (replyPrefix) replyPrefix.textContent = whispered ? "Whisper reply to" : "Replying to";
+        replyBar.classList.toggle("reply-bar--whisper", whispered);
+        renderPlaceholder();
         renderHint();
         toggleBar(true);
-        if (say) announce(`Replying to ${name}`);
+        if (say) announce(`${whispered ? "Whisper reply to" : "Replying to"} ${name}`);
         if (focus) input.focus();
     }
 
@@ -2320,10 +2398,146 @@
         toggleBar(false);
         replyName.textContent = "";
         replyExcerpt.textContent = "";
-        input.placeholder = basePlaceholder;
+        if (replyPrefix) replyPrefix.textContent = "Replying to";
+        replyBar.classList.remove("reply-bar--whisper");
+        renderPlaceholder();
         renderHint();
         if (say) announce("Reply cancelled");
         if (focus) input.focus();
+    }
+
+    // Whisper mode: a chip above the composer says who normal text goes to,
+    // until you close it. It lives in memory, for this room only.
+    function showWhisper(users, { say = true } = {}) {
+        const stick = nearBottom();
+        users = [...users].sort((a, b) => whoName(a).localeCompare(whoName(b)));
+        whisper = { users };
+        whisperNamesEl.textContent = users.map(whoName).join(", ");
+        whisperChip.hidden = false;
+        renderPlaceholder();
+        renderHint();
+        if (stick) scrollToEnd();
+        if (say) announce(`Whispering to ${users.map(whoName).join(", ")}`);
+    }
+
+    function stopWhisper({ say = true, focus = true } = {}) {
+        if (!whisper) return;
+        const stick = nearBottom();
+        whisper = null;
+        whisperChip.hidden = true;
+        whisperNamesEl.textContent = "";
+        renderPlaceholder();
+        renderHint();
+        if (stick) scrollToEnd();
+        if (say) announce("Stopped whispering");
+        if (focus) input.focus();
+    }
+
+    // Someone left: they no longer get the whisper.
+    function pruneWhisper() {
+        if (!whisper) return;
+        const here = new Set(members.map((m) => m.username));
+        const users = whisper.users.filter((u) => here.has(u.username));
+        if (users.length === whisper.users.length) return;
+        if (users.length) showWhisper(users, { say: false });
+        else stopWhisper({ focus: false });
+    }
+
+    function expectWhisper(entry) {
+        pendingWhisper.push(entry);
+        if (pendingWhisper.length > 20) pendingWhisper.shift();
+    }
+
+    // Your own whisper came back: only now does a /whisper turn the chip on.
+    function whisperEchoed(data) {
+        const i = pendingWhisper.findIndex((e) => e.content === data.message);
+        if (i === -1) return;
+        const [entry] = pendingWhisper.splice(i, 1);
+        if (entry.chip) showWhisper(entry.users, { say: false });
+    }
+
+    // The server refused the oldest whisper still waiting: its text (and the
+    // message it replied to) come back, unless you've started something else.
+    // A refusal about the people ends whisper mode.
+    function restorePendingWhisper(refusal = false) {
+        const entry = pendingWhisper.shift();
+        if (!entry) return;
+        if (refusal && entry.fromChip) stopWhisper({ say: false, focus: false });
+        if (input.value.trim() !== "") return;
+        closeMention();
+        setComposer(entry.raw);
+        const original = entry.reply && messages.find((m) => m.id === entry.reply);
+        if (original && actionable(original) && !replyTarget) setReply(original, { announce: false, focus: false });
+    }
+
+    // "@a @b rest" after /whisper: who, and what is left. Names are matched
+    // to members (not you) by username, any case, ignoring closing punctuation.
+    function parseWhisper(arg) {
+        let rest = arg.trim();
+        const handles = [];
+        for (;;) {
+            const match = /^@(\S+)(?:\s+|$)/.exec(rest);
+            if (!match) break;
+            handles.push(match[1]);
+            rest = rest.slice(match[0].length);
+        }
+        const users = [];
+        for (const handle of handles) {
+            const lower = handle.toLowerCase();
+            const found =
+                members.find((m) => m.username.toLowerCase() === lower) ||
+                members.find((m) => m.username.toLowerCase() === lower.replace(/[.,;:!?]+$/, ""));
+            if (!found) return { error: `@${handle} isn\u2019t in this chat. Pick someone from the list after @.` };
+            if (found.username === me) return { error: "You can\u2019t whisper to yourself. Pick someone else." };
+            if (!users.some((u) => u.username === found.username)) users.push({ username: found.username, name: found.name || found.username });
+        }
+        if (!users.length) return { error: "Say who to whisper to, like /whisper @name your message." };
+        if (users.length >= members.filter((m) => m.username !== me).length) {
+            return { error: "That\u2019s everyone here. Pick fewer people, or send it as a normal message." };
+        }
+        return { users, rest: rest.trim() };
+    }
+
+    // "/whisper @a @b text": send it (the chip follows once it is delivered);
+    // with no text, just start whisper mode. "/whisper @a /me waves" is an
+    // action. A refusal here leaves the typed line in the box.
+    function whisperCommand(arg, raw) {
+        const refuse = (text) => showToast(text, { error: true });
+        if (isDirect) return refuse("Whispers are for groups. Just send it as a normal message.");
+        // A reply to a whisper already goes to the same people: typed names would be ignored.
+        if (replyTarget && replyTarget.whisper) return refuse("Replies to a whisper go to the same people.");
+        const parsed = parseWhisper(arg);
+        if (parsed.error) return refuse(parsed.error);
+        const { users, rest } = parsed;
+        const names = users.map((u) => u.username);
+        if (!rest) {
+            showWhisper(users);
+            setComposer("");
+            input.focus();
+            return;
+        }
+        const action = /^\/me(?:\s+([\s\S]*))?$/i.exec(rest);
+        if (action && !action[1]?.trim()) return refuse("Add some words after /me.");
+        // Replying to a whisper keeps its own audience: the server sets it.
+        const payload = { type: "save_message", message: action ? action[1].trim() : rest };
+        if (action) payload.kind = "action";
+        const replying = replyTarget && !action ? replyTarget : null;
+        if (replying) payload.reply_to = replying.id;
+        if (!(replying && replying.whisper)) payload.whisper_to = names;
+        if (replyTarget && action) {
+            cancelReply({ announce: false, focus: false });
+            showToast("/me can\u2019t be a reply.");
+        }
+        if (send(payload)) {
+            expectWhisper({ raw, content: payload.message, users, chip: !!payload.whisper_to, fromChip: false, reply: replying ? replying.id : null });
+            setComposer("");
+            cancelReply({ announce: false, focus: false });
+        }
+        input.focus();
+    }
+
+    if (whisperChip) {
+        whisperChip.querySelector("[data-whisper-close]").addEventListener("click", () => stopWhisper());
     }
 
     // The server refused the reply you sent: put its text and target back,
@@ -2345,14 +2559,35 @@
 
     composer.addEventListener("submit", (event) => {
         event.preventDefault();
-        const text = input.value.trim();
-        if (!text) return;
+        const typed = input.value.trim();
+        if (!typed) return;
         closeMention();
         closeSlash();
-        const command = parseCommand(text);
-        const groupOnly = /^\/(invite|leave)(\s|$)/i.exec(text);
+        // Anything that starts like /whisper (even "/whisper@a" or after
+        // zero-width characters) is the command, never a plain message.
+        const probe = typed.replace(/^[\s\u200b-\u200d\ufeff]+/, "");
+        if (/^\/whisper/i.test(probe)) {
+            whisperCommand(probe.slice(8), typed);
+            return;
+        }
+        // "//text" sends "/text": the way to start a message with a slash.
+        const escaped = typed.startsWith("//");
+        const text = escaped ? typed.slice(1) : typed;
+        const command = escaped ? null : parseCommand(text);
+        const groupOnly = escaped ? null : /^\/(invite|leave)(\s|$)/i.exec(text);
+        const slashWord = escaped ? null : /^\/([A-Za-z][\w-]*)/.exec(text);
+        if (slashWord && !command && !groupOnly) {
+            const known = COMMANDS.some((c) => c.name === slashWord[1].toLowerCase());
+            showToast(
+                known
+                    ? `/${slashWord[1].toLowerCase()} doesn\u2019t take any words. Send it on its own.`
+                    : `Unknown command /${slashWord[1]}. Start with // to send it as text.`,
+                { error: true }
+            );
+            return;
+        }
         if (!command && isDirect && groupOnly) {
-            showToast(`/${groupOnly[1].toLowerCase()} works in groups only.`);
+            showToast(`/${groupOnly[1].toLowerCase()} works in groups only.`, { error: true });
             return;
         }
         if (command && command.name !== "me") {
@@ -2375,7 +2610,10 @@
                 cancelReply({ announce: false, focus: false });
                 showToast("/me can\u2019t be a reply.");
             }
-            if (send({ type: "save_message", message: command.arg, kind: "action" })) {
+            const action = { type: "save_message", message: command.arg, kind: "action" };
+            if (whisper) action.whisper_to = whisper.users.map((u) => u.username);
+            if (send(action)) {
+                if (whisper) expectWhisper({ raw: text, content: command.arg, users: whisper.users, chip: false, fromChip: true, reply: null });
                 input.value = "";
                 autosize();
             }
@@ -2384,7 +2622,10 @@
         }
         const payload = { type: "save_message", message: text };
         if (replyTarget) payload.reply_to = replyTarget.id;
+        // Whisper mode sends to its people; a reply to a whisper goes to that whisper's own people (the server sets them).
+        if (whisper && !(replyTarget && replyTarget.whisper)) payload.whisper_to = whisper.users.map((u) => u.username);
         if (send(payload)) {
+            if (payload.whisper_to) expectWhisper({ raw: text, content: text, users: whisper.users, chip: false, fromChip: true, reply: replyTarget ? replyTarget.id : null });
             // A plain send keeps an earlier reply's pending state, so if that
             // reply is refused its text still comes back.
             if (replyTarget) pendingReply = { text, target: replyTarget };
@@ -2402,9 +2643,15 @@
             ".mention-list:not([hidden]), dialog[open], details[data-popover][open], .reaction-picker, button.reaction:focus .reaction__tip:not([hidden])"
         );
     composer.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape" || !replyTarget || event.isComposing || overlayOpen()) return;
-        event.preventDefault();
-        cancelReply();
+        if (event.key !== "Escape" || event.isComposing || overlayOpen()) return;
+        if (replyTarget) {
+            event.preventDefault();
+            cancelReply();
+        } else if (whisper && input.value === "") {
+            // The chip goes when the composer is empty and no reply is open.
+            event.preventDefault();
+            stopWhisper();
+        }
     });
     replyBar.addEventListener("keydown", (event) => {
         if (event.key !== "Escape" || !replyTarget || overlayOpen()) return;
@@ -2520,6 +2767,14 @@
         if (button.dataset.action === "reply") {
             const data = messages.find((m) => m.id === row.dataset.id);
             if (data && actionable(data)) setReply(data);
+        }
+        if (button.dataset.action === "whisper") {
+            const data = messages.find((m) => m.id === row.dataset.id);
+            if (data && actionable(data)) {
+                if (whisper) stopWhisper({ say: false, focus: false });
+                setComposer(`/whisper @${data.user} `);
+                input.focus();
+            }
         }
         if (button.dataset.action === "edit") startEdit(row);
         if (button.dataset.action === "delete") {

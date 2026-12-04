@@ -37,7 +37,7 @@
                     </span>
                     <span class="room-link__text">
                         <span class="room-link__title">{{ r.title }}</span>
-                        <span class="room-link__preview">{% if r.last_content %}{% if r.last_kind == 'action' %}{{ '* '|add:r.last_name|add:' '|add:r.last_content|truncatechars:60 }}{% else %}{% if r.last_is_mine %}You: {% endif %}{{ r.last_content|truncatechars:60 }}{% endif %}{% else %}No messages yet{% endif %}</span>
+                        <span class="room-link__preview">{% if r.last_content %}{% if r.last_whisper %}Whisper: {% endif %}{% if r.last_kind == 'action' %}{{ '* '|add:r.last_name|add:' '|add:r.last_content|truncatechars:60 }}{% else %}{% if r.last_is_mine and not r.last_whisper %}You: {% endif %}{{ r.last_content|truncatechars:60 }}{% endif %}{% else %}No messages yet{% endif %}</span>
                     </span>
                     <span class="room-link__meta">
                         <time class="room-link__time" {% if r.last_at %}datetime="{{ r.last_at|date:'c' }}" data-relative{% endif %}>{% if r.last_at %}{{ r.last_at|date:"H:i" }}{% endif %}</time>
@@ -119,11 +119,17 @@
             <ul class="mention-list" id="mention-list" role="listbox" aria-label="Mention someone" hidden></ul>
         </div>
 
+        {# Whisper mode (chat.js): normal text goes to these people only. Names are filled in as text. #}
+        <div class="composer__whisper" data-whisper-chip hidden>
+            <span class="composer__whisper-text">Whispering to <span class="composer__whisper-names" data-whisper-names></span></span>
+            <button class="btn btn--ghost btn--icon btn--sm composer__whisper-close" type="button" data-whisper-close aria-label="Stop whispering" title="Stop whispering (Esc)">×</button>
+        </div>
+
         {# Shown by chat.js while you reply to a message; text is filled in as text. #}
         <div class="reply-bar" id="reply-bar" hidden>
             <svg class="reply-bar__icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 17 4 12l5-5"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>
             <div class="reply-bar__text">
-                <span class="reply-bar__label">Replying to <span class="reply-bar__name" data-reply-name></span></span>
+                <span class="reply-bar__label"><span data-reply-prefix>Replying to</span> <span class="reply-bar__name" data-reply-name></span></span>
                 <span class="reply-bar__excerpt" data-reply-excerpt></span>
             </div>
             <button class="btn btn--ghost btn--icon btn--sm reply-bar__cancel" type="button" data-reply-cancel aria-label="Cancel reply" title="Cancel reply (Esc)">×</button>
@@ -257,7 +263,8 @@
                 <div class="shortcuts__row"><dt>Edit your last message (empty box)</dt><dd><kbd class="kbd" aria-label="Up arrow">↑</kbd></dd></div>
                 <div class="shortcuts__row"><dt>Mention someone</dt><dd><kbd class="kbd">@</kbd></dd></div>
                 <div class="shortcuts__row"><dt>Commands (at the start)</dt><dd><kbd class="kbd">/</kbd></dd></div>
-                <div class="shortcuts__row"><dt>Cancel a reply</dt><dd><kbd class="kbd">Esc</kbd></dd></div>
+                <div class="shortcuts__row"><dt>Whisper to people in a group</dt><dd><kbd class="kbd">/whisper</kbd> <kbd class="kbd">@</kbd></dd></div>
+                <div class="shortcuts__row"><dt>Cancel a reply or stop whispering</dt><dd><kbd class="kbd">Esc</kbd></dd></div>
             </dl>
         </section>
         <section class="shortcuts__group" aria-labelledby="shortcuts-messages">

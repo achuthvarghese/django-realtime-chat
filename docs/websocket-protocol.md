@@ -181,6 +181,41 @@ Any other `kind` is refused, and nothing is saved:
 The kind is checked before the text, so an invalid kind wins over an empty
 message.
 
+#### Whispers (`whisper_to`)
+
+`whisper_to` is optional: a list of usernames (strings, exact case, at most 50
+of them, each at most 150 characters). With at least one name the message is a
+**whisper**: only you and those people see it, anywhere (room frames, the
+history, search, the room list's counts and preview, notifications, reactions,
+edits and deletes). The names must be current members of the group other than
+you; your own name is ignored, duplicates collapse, and `null` or `[]` means a
+normal message. A whisper can be text or a `/me` action.
+
+Refused with a 400 `error` frame (`"for": "save_message"`), nothing saved:
+
+| Message | When |
+| --- | --- |
+| `Whispers are for groups` | The room is a direct chat |
+| `You can only whisper to people in this chat` | A name is unknown, not a member, wrongly cased or not a string, `whisper_to` isn't a list, or only your own name was given |
+| `Send it as a normal message` | The names are every other member of the group |
+| `Say who to whisper to, like /whisper @name` | No `whisper_to` (and not a reply to a whisper) but the text still starts with `/whisper` (case-insensitive, after any spaces or zero-width characters, even as `/whisper@arjun`). A safety net: it stops a mistyped command from showing the text to everyone |
+| `Replies to a whisper go to the same people` | `reply_to` is a whisper and `whisper_to` is not exactly its other people |
+
+Replying to a whisper always sends a whisper to the same people: the original's
+sender and recipients, minus you, who are still members. Leave `whisper_to` out
+and the server makes it; if you send it, it must name exactly those people. If
+all of them have left, the reply is refused as `You can't reply to that
+message`; so is a reply from someone who can't see the whisper (the same answer
+as for any hidden message). A whisper may reply to a normal message.
+
+Someone removed from the group and added again regains the whispers they were a recipient of, like every other message (their visibility rows were never removed), and gets replies to them.
+
+Typing frames have no whisper state: the page simply stops sending `typing`
+while a whisper is being written, so a whisper never shows "is typing" to
+people outside it. The server does not enforce this: suppression is client-side only.
+
+Read receipts attach to the author's newest message. After a whisper, that is the whisper, so reads of the author's earlier messages by people outside the whisper don't show. A `seen` frame for a whisper goes only to its author, `everyone` there means everyone in the audience, and `seen_by` always names the readers, so a client can show names rather than "everyone". The `read_at` of a whisper's `seen` can equal the whisper's own time: a timing hint to the sender only, accepted.
+
 ### `edit_message`
 
 ```json
@@ -324,6 +359,7 @@ to the client.
 
 | Frame | Goes to |
 | --- | --- |
+| `save_message` (a whisper) | Only its audience: the sender and the recipients who were members when it was sent. The same audience gets every later `message_updated`, `reactions_updated` and `messages_deleted` about it; `seen` goes only to the author, as for any message |
 | `save_message` (yours) | People who were members when it was sent; a reply is split by who can see the original (see [Replies](#replies-and-the-reply_to-object)) |
 | `save_message` (group event) | People who were members when it happened, so a removed member doesn't see "Maya removed Lee" |
 | `message_updated` | Current members who can still see the message: not people who cleared their history or joined after it. Edits and deletes of a reply are split the same way as new replies |
@@ -360,11 +396,20 @@ order between them.
   "edited": false,
   "deleted": false,
   "kind": "text",
+  "whisper_to": null,
   "reply_to": null,
   "reactions": [],
   "mentions": []
 }
 ```
+
+`whisper_to` is `null` for a normal message. For a whisper it is the list of
+recipients, ordered by display name, the sender not included:
+`[{"username": "arjun", "name": "Arjun Kumar"}]`. It is a snapshot taken when
+the message was sent, so the label keeps the original names if someone later
+leaves, and a deleted whisper keeps it (its text is gone). The same field is in
+`message_updated`, the history endpoint, and the message in inbox
+`room_activity`; message search results carry it too.
 
 `kind` is `text` for messages people write, `action` for a `/me` line, or
 `system` for group events ("Maya added Lee"), where `message` is the event
@@ -634,6 +679,7 @@ preview, move the room to the top and show the unread and "@" badges, except
 for the room already open. The embedded message always has `"reply_to": null`
 and `"reactions": []`: the room list shows a reply's own text, never its
 quote, and never shows reactions. It carries the message's `mentions` list.
+For a whisper it goes only to the whisper's audience (the sender and the recipients), never to other members, and the message carries `whisper_to`; the room list may preview it as "Whisper: ...". The same audience gets the `room_refresh` for its edits and deletes, and the room objects in `room_added` and the room list carry `last_whisper` (true when the last message the viewer can see is a whisper).
 
 ```json
 {

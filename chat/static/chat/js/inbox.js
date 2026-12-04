@@ -53,11 +53,14 @@
 
     // Text previews get "You: " for your own messages. Actions are decided by
     // kind (never by a "* " prefix) and read "* Name text" with no "You: ".
-    const previewText = (content, mine) => (mine ? "You: " : "") + truncate(content);
-    const messagePreview = (message, mine) =>
-        message.kind === "action" && !message.deleted
-            ? truncate(`* ${message.name || message.user} ${message.message}`)
-            : previewText(message.message, mine);
+    // A whisper (to or from you) reads "Whisper: ..." instead of "You: ".
+    const previewText = (content, mine, whisper = false) => (whisper ? "Whisper: " : mine ? "You: " : "") + truncate(content);
+    const messagePreview = (message, mine) => {
+        const whisper = Array.isArray(message.whisper_to);
+        return message.kind === "action" && !message.deleted
+            ? (whisper ? "Whisper: " : "") + truncate(`* ${message.name || message.user} ${message.message}`)
+            : previewText(message.message, mine, whisper);
+    };
 
     // When the row last changed, from its <time datetime>.
     function lastAt(link) {
@@ -329,8 +332,8 @@
         if (startedAt !== null && (touchedAt.get(room.id) ?? -1) > startedAt) return false;
         link.querySelector(".room-link__preview").textContent = room.last_content
             ? room.last_kind === "action"
-                ? truncate(`* ${room.last_name || ""} ${room.last_content}`.replace("*  ", "* "))
-                : previewText(room.last_content, room.last_is_mine)
+                ? (room.last_whisper ? "Whisper: " : "") + truncate(`* ${room.last_name || ""} ${room.last_content}`.replace("*  ", "* "))
+                : previewText(room.last_content, room.last_is_mine, !!room.last_whisper)
             : "No messages yet";
         setTime(link.querySelector(".room-link__time"), room.last_at);
         if (room.id !== openRoom) {

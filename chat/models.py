@@ -48,10 +48,24 @@ class Message(models.Model):
         User, through="Mention", related_name="mentioned_in", blank=True
     )
 
+    # A whisper (C3): a group message only the sender and `whisper_to` see.
+    # `visible_for` is its audience (sender + recipients who were still
+    # members at send time); `whisper_to` is the recipient snapshot for the
+    # label and, unlike visible_for, is never changed by clearing history.
+    # `whisper` is the cheap flag for filtering and previews; it is True
+    # exactly when the message was sent as a whisper (set with whisper_to).
+    whisper = models.BooleanField(default=False)
+    whisper_to = models.ManyToManyField(User, related_name="whispered_in", blank=True)
+
     class Meta:
         ordering = ["created_at"]
         indexes = [models.Index(fields=["room", "created_at"])]
         constraints = [
+            # System events are never whispers.
+            models.CheckConstraint(
+                condition=~Q(kind="system", whisper=True),
+                name="message_system_not_whisper",
+            ),
             # Only text messages reply, and never to themselves.
             models.CheckConstraint(
                 condition=Q(reply_to__isnull=True)

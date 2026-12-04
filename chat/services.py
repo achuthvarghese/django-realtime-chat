@@ -1,6 +1,7 @@
 """Creating rooms (direct chats between two people and group rooms), muting
 them, searching messages and deleting one's own messages in a room."""
 
+import re
 import uuid
 
 from django.contrib.auth import get_user_model
@@ -102,6 +103,78 @@ def create_group_room(creator, name, usernames):
         room.members.add(*members)
         live_rooms.room_added(room, [creator, *members], by=creator)
     return room
+
+
+# Whispers
+
+WHISPER_ONLY_GROUPS = "Whispers are for groups"
+WHISPER_UNKNOWN = "You can only whisper to people in this chat"
+WHISPER_EVERYONE = "Send it as a normal message"
+WHISPER_REPLY_SAME = "Replies to a whisper go to the same people"
+# A reply to a whisper whose other people have all left the chat.
+WHISPER_NOBODY = "You can't reply to that message"
+WHISPER_SAY_WHO = "Say who to whisper to, like /whisper @name"
+MAX_USERNAME_LENGTH = 150
+# A message that still starts with the /whisper command (the page turns it
+# into `whisper_to`): sent as plain text it would show the secret to everyone.
+# Leading whitespace and zero-width characters are skipped; no word boundary,
+# so "/whisper@arjun" is caught too.
+_WHISPER_COMMAND = re.compile("^[\\s\u200b-\u200d\u2060\ufeff]*/whisper", re.IGNORECASE)
+
+
+class WhisperError(ValueError):
+    """A whisper that cannot be sent; the text is one of the fixed messages
+    above and is what the sender sees."""
+
+
+def resolve_whisper(room, sender, members, names, original=None, content=""):
+    """The recipients of a message to be sent in `room` by `sender`: a list
+    of users (never including the sender), or None for a normal message.
+    `members` are the room's current members (the sender included), `names`
+    the frame's `whisper_to` (anything; None or [] means none) and `original`
+    the message being replied to, if any, and `content` its text (a text
+    still starting with "/whisper" but with no `whisper_to` is refused).
+
+    A reply to a whisper is always a whisper to the same people (the
+    original's sender and recipients, minus the replier, who are still
+    members); `names`, when given, must name exactly them. Otherwise the
+    names must be usernames of current members other than the sender: the
+    sender's own name is ignored, duplicates collapse, at least one person
+    must remain and they can't be every other member. Raises WhisperError."""
+    if names is not None and not isinstance(names, list):
+        raise WhisperError(WHISPER_UNKNOWN)
+    if names and (
+        len(names) > MAX_GROUP_MEMBERS
+        or any(not isinstance(n, str) or len(n) > MAX_USERNAME_LENGTH for n in names)
+    ):
+        raise WhisperError(WHISPER_UNKNOWN)
+    reply_to_whisper = original is not None and original.whisper
+    if not names and not reply_to_whisper:
+        if _WHISPER_COMMAND.match(content or ""):
+            raise WhisperError(WHISPER_SAY_WHO)
+        return None
+    if room.type != Room.RoomTypes.GROUP:
+        raise WhisperError(WHISPER_ONLY_GROUPS)
+
+    others = {m.username: m for m in members if m.pk != sender.pk}
+    wanted = list(dict.fromkeys(n for n in (names or []) if n != sender.username))
+
+    if reply_to_whisper:
+        people = set(original.whisper_to.values_list("pk", flat=True))
+        people.add(original.user_id)
+        people.discard(sender.pk)
+        same = [m for m in members if m.pk in people]
+        if not same:
+            raise WhisperError(WHISPER_NOBODY)
+        if names and set(wanted) != {m.username for m in same}:
+            raise WhisperError(WHISPER_REPLY_SAME)
+        return same
+
+    if not wanted or any(n not in others for n in wanted):
+        raise WhisperError(WHISPER_UNKNOWN)
+    if len(wanted) == len(others):
+        raise WhisperError(WHISPER_EVERYONE)
+    return [others[n] for n in wanted]
 
 
 # Mute

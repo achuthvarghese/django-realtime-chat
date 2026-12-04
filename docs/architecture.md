@@ -38,23 +38,23 @@ flowchart LR
 | --- | --- | --- |
 | `core` | Design system, base template, theme options, home page, error pages, style guide, the shared rate limit, the health check, deployment checks | `theme.py`, `context_processors.py`, `ratelimit.py`, `clientip.py`, `checks.py`, `views.py` (`healthz`), `static/core/`, `templates/core/` |
 | `account` | Sign in (with the optional authenticator-app second step), create account, sign out, settings, saved appearance, recovery codes, revoking sessions | `forms.py`, `views.py`, `models.py` (`Preference`, `RecoveryCode`, `TOTPDevice`), `recovery.py`, `totp.py`, `sessions.py`, `signals.py`, `throttle.py`, `admin.py`, `management/commands/reset_password.py` |
-| `chat` | Rooms, messages, chat screen, starting chats, history, presence, unread | `models.py`, `views.py`, `services.py`, `presenters.py`, `presence.py`, `channels/consumers.py` |
+| `chat` | Rooms, messages, replies, reactions, mentions, whispers, chat screen, starting chats, history, presence, unread | `models.py`, `views.py`, `services.py`, `presenters.py`, `presence.py`, `channels/consumers.py` |
 | `realtime_chat` | Settings, URL and WebSocket routing, ASGI/WSGI entry points | `settings.py`, `urls.py`, `asgi.py` |
 
 Inside `chat`, each module has one job:
 
 | Module | Job |
 | --- | --- |
-| `services.py` | Create rooms (people search, direct chats, groups) and mute them: `set_muted`, `muted_rooms`, `unmute_rooms`. Message search (`search_messages`, `search_excerpt`) and clearing history, with **Also delete my messages** (`delete_own_messages`, `clear_room_for`) |
+| `services.py` | Create rooms (people search, direct chats, groups) and mute them: `set_muted`, `muted_rooms`, `unmute_rooms`. Message search (`search_messages`, `search_excerpt`) and clearing history, with **Also delete my messages** (`delete_own_messages`, `clear_room_for`). Whispers: `resolve_whisper` picks the recipients or refuses (see [Whispers](#whispers)) |
 | `groups.py` | Group rules: add, remove, rename, admins, leave, delete; writes group events |
 | `live_rooms.py` | After a commit, tell each affected person's inbox sockets that a room was added, changed, removed or needs a refresh, or (to the person alone) that they muted or unmuted rooms (`rooms_muted`). `room_changed` is one frame for every member; `room_added` summaries for any number of people are built with a fixed number of queries. A failed send is skipped and logged once per action (frame type, room id, failed user ids, count), so it never breaks the request |
 | `realtime.py` | Channel layer group names and helpers for sending to room and inbox sockets from views. The `*_after_commit` helpers queue room events until the transaction commits, keep their order, send nothing on rollback, and log failed sends |
 | `reactions.py` | Reactions: check and save a `react` frame (`set_reaction`), the per-user rate limit (`rate_limited`), and who gets `reactions_updated` (current members who can still see the message) |
 | `mentions.py` | Mentions: find the members a text names (`find_mentions`), make a message's `Mention` rows match (`sync_mentions`) and remove them on delete (`clear_mentions`); rows record the text, and every "for you" reader filters by `visible_for` |
-| `notifications.py` | Browser notifications: who is notified about a new message (`for_new_message`) or an added reaction (`for_reaction`), the title and body (100-character excerpt, or a fixed phrase with **Show message text** off), the rate limits, and sending `inbox.notify` to each recipient's inbox after commit. See [Notifications](#notifications) |
-| `presenters.py` | Turn rooms and messages into plain data for templates, JSON and sockets, including every message's `reactions` and `mentions` lists and each room's `muted` flag |
+| `notifications.py` | Browser notifications (a whisper's body starts "Whisper: "): who is notified about a new message (`for_new_message`) or an added reaction (`for_reaction`), the title and body (100-character excerpt, or a fixed phrase with **Show message text** off), the rate limits, and sending `inbox.notify` to each recipient's inbox after commit. See [Notifications](#notifications) |
+| `presenters.py` | Turn rooms and messages into plain data for templates, JSON and sockets, including every message's `reactions` and `mentions` lists and each room's `muted` flag. Whispers: `whisper_to` on each message (`whisper_people`, one query per page), `last_whisper` on room rows |
 | `presence.py` | Online status (`Connection`), and unread and mention counts (`ReadState`), and `mark_read`, which tells your other tabs (`room_read`) when it newly read messages |
-| `receipts.py` | Read receipts: `receipt_for` (the receipt under your newest message), `seen_frames` and `notify_seen` (the `seen` frame to one author). Both privacy switches are reciprocal (`account/privacy.py`). `mark_read` with `notify=True` costs about 10 queries on a first read of a room, whatever the member count |
+| `receipts.py` | Read receipts: `receipt_for` (the receipt under your newest message), `seen_frames` and `notify_seen` (the `seen` frame to one author). Both privacy switches are reciprocal (`account/privacy.py`). `mark_read` with `notify=True` costs about 10 queries on a first read of a room, whatever the member count. A whisper's "everyone" is its audience, since only `visible_for` readers count |
 | `views.py` | HTTP: chat page, people search, message search (`search`), start chats, history pages, Details panel, group actions, mute |
 | `channels/consumers.py` | WebSockets: `ChatConsumer` (one room) and `InboxConsumer` (everything else) |
 
@@ -131,6 +131,58 @@ message's list in the order the text names them. Typing events go only to the
 room group. See
 [websocket-protocol.md](./websocket-protocol.md) for every frame.
 
+### Whispers
+
+A whisper is a group message that only its sender and the chosen recipients
+can see. The page sends the names in `whisper_to` with `save_message` (see
+[websocket-protocol.md](./websocket-protocol.md#whispers-whisper_to)). The
+server decides the rest inside the save transaction of
+`ChatConsumer.handle_save_message`:
+
+1. `services.resolve_whisper` turns the frame into a list of recipients, or
+   `None` for a normal message. It accepts only current members other than the
+   sender, refuses direct chats and a whisper to everyone else in the group, and
+   makes a reply to a whisper go to the same people, whatever the client sent.
+   A text that still starts with `/whisper` and has no names is refused, so a
+   mistyped command never goes out as plain text. A refusal raises
+   `WhisperError`, and the sender gets the fixed message and nothing else.
+2. The audience is the sender plus the recipients. The message gets
+   `whisper = true`, `whisper_to` (the recipients) and `visible_for` (the
+   audience). From here on the save works from the audience only: the room
+   frames, mention candidates, counts, notifications and inbox events are
+   built from it, never from every member.
+3. The `whisper_to` in each frame is the list the server has just chosen.
+   Later reads use the `whisper_to` relation. Clearing history removes
+   `visible_for` rows but leaves `whisper_to` alone, so the label keeps its
+   names and doesn't reveal who cleared the history. Someone who leaves keeps
+   their name in the label too.
+
+Who gets what:
+
+| Surface | Who gets it |
+| --- | --- |
+| Room frames (`save_message`, `message_updated`, `reactions_updated`, `messages_deleted`) | The audience (`visible_to`) |
+| `seen` | The author only, as for any message. For a whisper, `everyone` means the audience |
+| Inbox frames (`room_activity`, `inbox.message`, `room_refresh`, counts) | The audience |
+| Notifications | The audience, with "Whisper: " before the text |
+| Mentions | Candidates are the audience only (on save and edit). An `@name` of anyone else stays plain text and gets no `Mention` row |
+| History, search and room list | `visible_for` only. A room row's `last_whisper` makes the preview read "Whisper: " |
+
+Late joiners never see a whisper. Recipients are fixed when the message is
+sent. Admins of the group get no extra access. Typing isn't checked on the
+server: the page sends no `typing` frame while it is writing a whisper, and
+that is the only protection.
+
+Two things to know about the rest of the system:
+
+- Django's `/admin` shows whisper text and its recipients to staff on the
+  message change page. Staff get no other route to a whisper: the admin
+  doesn't change who can see it in the app.
+- Someone removed from the group and added again gets back every message
+  they could see before, whispers included, and gets replies to them. This
+  is the same as for any message, because leaving doesn't remove their
+  `visible_for` rows.
+
 ### Reactions
 
 A `react` frame goes to `ChatConsumer.handle_react`, which first checks the
@@ -179,6 +231,9 @@ drops because the messages are no longer in your `visible_for`. With
 **Also delete my messages**, the same transaction also deletes your own
 messages in the room for everyone, with their reactions and mention rows (see
 [websocket-protocol.md](./websocket-protocol.md#clear_room-to-all-of-the-requesting-users-sockets-in-the-room)).
+
+In a whisper the candidates are its audience only (the sender and the
+recipients), on save and on edit. An `@name` of anyone else stays plain text.
 
 Counts live in `chat/presence.py`:
 
@@ -524,6 +579,7 @@ visitor then shares one address for the address-based limits. The admin lives at
 | Reactions | Reactions and the names of who reacted go only to people who can see the message: on the page, in history and in `reactions_updated` (current members in the message's `visible_for`). A refused `react` gets one fixed error whatever the reason, and each user may send at most 10 `react` frames in 5 seconds |
 | Message ownership | Edit and delete only match the sender's own, undeleted, non-system messages. **Also delete my messages** only deletes your own undeleted text and action messages in that room |
 | Message search | `GET /chat/search/` returns only messages in rooms you are in now and in your `visible_for`, never deleted or system messages. Its `excerpt` and `name` are plain text. The query is rate limited, and a short query never reaches the database |
+| Whispers | Every frame, inbox event, count, notification, mention candidate, preview, search hit, history page and receipt uses the audience (`visible_for`, and the recipient list the server fixed at send), so a non-recipient gets no row, count or notification about a whisper. Checks live in `services.resolve_whisper` and `handle_save_message`. Django `/admin` still shows whisper content to staff. Typing suppression is client-only. See [Whispers](#whispers) |
 | Cross-site WebSockets | `AllowedHostsOriginValidator` checks the `Origin` header against `ALLOWED_HOSTS` |
 | XSS | Templates autoescape; scripts build messages with text nodes, never `innerHTML`; initial data uses `json_script` |
 | CSRF | Django's middleware; theme saves send the token from `<meta name="csrf-token">` |

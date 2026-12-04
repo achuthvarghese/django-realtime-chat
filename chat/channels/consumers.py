@@ -29,6 +29,8 @@ from chat.presenters import (
     mentions_for_messages,
     message_data,
     reactions_for_message,
+    whisper_list,
+    whisper_people,
 )
 from chat.realtime import inbox_group, room_group, session_group, user_group
 from core import ratelimit
@@ -486,13 +488,21 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
         return message
 
     def send_message_frame(
-        self, frame_type, message, visible_to, reactions=None, mention_list=None
+        self,
+        frame_type,
+        message,
+        visible_to,
+        reactions=None,
+        mention_list=None,
+        whisper_to=None,
     ):
         """Queue `message` as a `frame_type` frame for the room sockets of the
         users in `visible_to`. For a reply, those who can also see the
         original get its quote; the rest get only {"id", "available": false}
-        (one extra query). `reactions` and `mention_list` are the message's
-        `reactions` and `mentions` for message_data. Returns the pks in
+        (one extra query). `reactions`, `mention_list` and
+        `whisper_to` are the message's `reactions`, `mentions` and
+        `whisper_to` for message_data (`visible_to` of a whisper is its
+        audience). Returns the pks in
         `visible_to` who can see the original (all of them for non-replies)."""
         visible_to = list(visible_to)
         # Deleted replies carry no quote (see presenters.reply_data).
@@ -525,6 +535,7 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
                                 reply_visible=reply_visible,
                                 reactions=reactions,
                                 mentions=mention_list,
+                                whisper_to=whisper_to,
                             ),
                         },
                         "visible_to": pks,
@@ -561,6 +572,7 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
             visible_to,
             reactions=reactions_for_message(message),
             mention_list=mention_list,
+            whisper_to=whisper_people([message]).get(message.pk),
         )
         live_rooms.room_refresh(
             self.room.id,
@@ -582,7 +594,15 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
             # still see it isn't consulted, so the author's frame can't tell
             # who cleared their history; counts and frames filter by
             # visibility on their own.
-            candidates = [u for u in self.current_members() if u.pk != self.user.pk]
+            # A whisper's candidates are its audience only: anyone else's
+            # @name stays plain text.
+            # (the recipient snapshot, not visible_for, so the author's
+            # frame still can't tell who cleared their history).
+            pool = self.current_members()
+            if message.whisper:
+                recipients = set(message.whisper_to.values_list("pk", flat=True))
+                pool = [u for u in pool if u.pk in recipients]
+            candidates = [u for u in pool if u.pk != self.user.pk]
             now = timezone.now()
             with transaction.atomic():
                 # Only while it isn't deleted: an edit racing a delete from
@@ -674,13 +694,31 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
                 memberships = list(self.room.memberships.select_related("user"))
                 members = [entry.user for entry in memberships]
                 original = self.reply_target(payload)
+                recipients = services.resolve_whisper(
+                    self.room,
+                    self.user,
+                    members,
+                    payload.get("whisper_to"),
+                    original,
+                    content,
+                )
+                if recipients is not None:
+                    # A whisper's audience is the sender and the recipients:
+                    # everything below (frames, counts, notifications,
+                    # mentions) works from these, never from every member.
+                    audience = {self.user.pk, *(u.pk for u in recipients)}
+                    members = [m for m in members if m.pk in audience]
+                    memberships = [m for m in memberships if m.user_id in audience]
                 message = Message.objects.create(
                     content=content,
                     room=self.room,
                     user=self.user,
                     reply_to=original,
                     kind=kind,
+                    whisper=recipients is not None,
                 )
+                if recipients is not None:
+                    message.whisper_to.add(*recipients)
                 message.visible_for.add(*members)
                 mentioned = mentions.sync_mentions(
                     message,
@@ -691,6 +729,9 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
                 )
         except CantReply:
             self.send_error(CANT_REPLY)
+            return
+        except services.WhisperError as error:
+            self.send_error(str(error))
             return
         except IntegrityError:
             if original is None:
@@ -705,6 +746,7 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
             message,
             [m.pk for m in members],
             mention_list=mention_list,
+            whisper_to=None if recipients is None else whisper_list(recipients),
         )
         # A reply is "for" the original's author only while they can still
         # see the original (as in the room counts).
@@ -723,12 +765,20 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
                     mentioned,
                     reply_to_author,
                     mention_list,
+                    None if recipients is None else whisper_list(recipients),
                 ),
             )
         )
 
     def finish_save(
-        self, message, members, memberships, mentioned, reply_to_author, mention_list
+        self,
+        message,
+        members,
+        memberships,
+        mentioned,
+        reply_to_author,
+        mention_list,
+        whisper_to=None,
     ):
         """The second sync call of a save, after the room frames went out:
         mark the room read for the sender, work out the counts, and return
@@ -757,7 +807,12 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
             (
                 "inboxes",
                 self.inbox_events(
-                    message, members, mentioned, reply_to_author, mention_list
+                    message,
+                    members,
+                    mentioned,
+                    reply_to_author,
+                    mention_list,
+                    whisper_to,
                 ),
             )
         ]
@@ -768,7 +823,15 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
             outbox.append(("inboxes", events))
         return outbox
 
-    def inbox_events(self, message, members, mentioned, reply_to_author, mention_list):
+    def inbox_events(
+        self,
+        message,
+        members,
+        mentioned,
+        reply_to_author,
+        mention_list,
+        whisper_to=None,
+    ):
         """The inbox event for every member's sockets about new activity in
         this room, as (user pk, event) pairs.
         The room list never shows quotes, so `reply_to` is always null here
@@ -784,7 +847,10 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
         counts = presence.room_counts_for_users(
             self.room.id, [member.pk for member in members], group
         )
-        data = {**message_data(message, mentions=mention_list), "reply_to": None}
+        data = {
+            **message_data(message, mentions=mention_list, whisper_to=whisper_to),
+            "reply_to": None,
+        }
         event = {
             "type": "inbox.message",
             "room": str(self.room.id),

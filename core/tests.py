@@ -158,8 +158,13 @@ class TestSeedDemo:
             + len(demo_data.ACTIONS)
             + demo_data.FILLER_COUNT
             + len(demo_data.SYSTEM)
+            + len(demo_data.WHISPERS)
         )
         design = Room.objects.get(name="Design team")
+        # The whisper is seen by its sender and recipient only.
+        secret = Message.objects.get(whisper=True)
+        assert {u.username for u in secret.whisper_to.all()} == {"arjun"}
+        assert {u.username for u in secret.visible_for.all()} == {"maya", "arjun"}
         admins = set(
             design.memberships.filter(is_admin=True).values_list(
                 "user__username", flat=True

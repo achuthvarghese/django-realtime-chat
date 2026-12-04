@@ -24,6 +24,7 @@ from chat.presenters import (
     room_summary,
     room_title,
     rooms_for,
+    whisper_people,
 )
 from chat.receipts import receipt_for
 from chat.services import (
@@ -53,6 +54,7 @@ _USER_FIELDS = ("username", "first_name", "last_name")
 _MESSAGE_FIELDS = (
     "content",
     "kind",
+    "whisper",
     "room_id",
     "created_at",
     "edited_at",
@@ -98,9 +100,13 @@ def history_page(room, user, before=None, limit=PAGE_SIZE):
         m.pk for m in page if not m.is_deleted and not m.is_system
     )
     mentioned = mentions_for_messages(page)
+    whispers = whisper_people(page)
     return [
         message_data(
-            m, reactions=reactions.get(m.pk, []), mentions=mentioned.get(m.pk, [])
+            m,
+            reactions=reactions.get(m.pk, []),
+            mentions=mentioned.get(m.pk, []),
+            whisper_to=whispers.get(m.pk),
         )
         for m in reversed(page)
     ], has_more
@@ -211,7 +217,9 @@ def search(request):
     if not ratelimit.hit(f"search:{request.user.pk}", SEARCH_LIMIT, SEARCH_WINDOW):
         return JsonResponse({"error": "Slow down"}, status=429)
     results = []
-    for message in search_messages(request.user, query):
+    found = search_messages(request.user, query)
+    whispers = whisper_people(found)
+    for message in found:
         name = display_name(message.user)
         title = room_title(message.room, request.user)
         results.append(
@@ -232,6 +240,8 @@ def search(request):
                 "name": name,
                 "initials": initials(name),
                 "kind": message.kind,
+                # Recipients of a whisper (see presenters.message_data), else null.
+                "whisper_to": whispers.get(message.pk) if message.whisper else None,
                 "excerpt": search_excerpt(message.content, query),
                 "created_at": message.created_at.isoformat(),
                 "url": f"{room_url(message.room)}&message={message.id}",

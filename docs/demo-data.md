@@ -82,7 +82,7 @@ with `python manage.py createsuperuser` if you need `/admin/`.
 
 | Room | Type | Members (admins in bold) | What's in it |
 | --- | --- | --- | --- |
-| Design team | Group, created by maya | **maya**, **arjun**, anika, lee | Violet avatar. 136 messages over about two weeks, enough for **infinite scroll** (the room opens with 50); grouping and day separators; one **edited** message; two group events; three **replies**; **reactions**; **mentions**; an old "Deploy checklist" from arjun, more than 120 messages back, to find with search |
+| Design team | Group, created by maya | **maya**, **arjun**, anika, lee | Violet avatar. 142 messages over about two weeks (141 for anika and lee, who don't see the whisper), enough for **infinite scroll** (the room opens with 50); grouping and day separators; one **edited** message; two group events; three **replies**; **reactions**; **mentions**; one **whisper** from maya to arjun; an old "Deploy checklist" from arjun, more than 120 messages back, to find with search |
 | Ops | Group, created by lee | **lee**, omar, sofia, maya | Teal avatar. Deploy chatter; one **deleted** message ("Message deleted"); a group event; two **replies**, one quoting the deleted message; **mentions**; one `/me` line from maya ("* Maya Rao is heading to the war room") |
 | Book club | Group, created by anika | **anika**, sofia, priya, omar, maya | A week-old thread plus recent replies; Priya has cleared her older history; one **reply** whose original Priya can't see; **reactions** Priya can't see; a **mention** of Priya on each side of her clear point |
 | Maya ↔ Arjun | Direct | maya, arjun | Short recent exchange, all read; one **reply**; a **reaction** |
@@ -190,6 +190,15 @@ Read state is seeded so receipts show: as `maya`, Design team shows "Seen by eve
 | Book club | sofia: "@Priya same, it made me cry" | priya | After her clear point, in a different case; "@" on Priya's row |
 
 Six `Mention` rows in all.
+
+### Seeded whispers
+
+| Room | Whisper | Sees it | What it shows |
+| --- | --- | --- | --- |
+| Design team | maya to arjun: "Can you take the lead on the spacing review? Keep it between us for now." | `maya` and `arjun` | A whisper label ("Whisper to Arjun Kumar" for Maya, "Whisper to you" for Arjun). `anika` and `lee` never see it, so Design team shows 141 messages to them and 142 to Maya and Arjun (two of them are group events). It is older than Arjun's last read, so no unread counts change |
+
+The `WHISPERS` lines in `core/demo_data.py` are `(room, sender, [recipients],
+text, minutes before now)`.
 
 ### Seeded reactions
 
