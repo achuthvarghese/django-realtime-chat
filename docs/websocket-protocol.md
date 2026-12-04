@@ -359,7 +359,7 @@ to the client.
 
 | Frame | Goes to |
 | --- | --- |
-| `save_message` (a whisper) | Only its audience: the sender and the recipients who were members when it was sent. The same audience gets every later `message_updated`, `reactions_updated`, `messages_deleted` and `seen` about it |
+| `save_message` (a whisper) | Only its audience: the sender and the recipients who were members when it was sent. The same audience gets every later `message_updated`, `reactions_updated` and `messages_deleted` about it; `seen` goes only to the author, as for any message |
 | `save_message` (yours) | People who were members when it was sent; a reply is split by who can see the original (see [Replies](#replies-and-the-reply_to-object)) |
 | `save_message` (group event) | People who were members when it happened, so a removed member doesn't see "Maya removed Lee" |
 | `message_updated` | Current members who can still see the message: not people who cleared their history or joined after it. Edits and deletes of a reply are split the same way as new replies |
