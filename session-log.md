@@ -81,7 +81,7 @@
 | #45 | dev → master | Release v1.3.0 (merged 3 Dec, merge commit ed8cb03); dev fast-forwarded to ed8cb03 |
 | #46 | dev-async-delivery | Phase 13: async delivery (into `dev`, merged 4 Dec) |
 | #47 | dev-signout-sockets | Sign-out closes the browser's other tabs (into `dev`, merged 4 Dec) |
-| #48 | dev-privacy-settings | Phase C4: privacy (into `dev`, open) |
+| #48 | dev-privacy-settings | Phase C4: privacy (into `dev`, merged 4 Dec, 8a47a8f) |
 
 ## Key decisions
 
@@ -236,16 +236,20 @@
   two-call save with a background follow-up, typing off the DB thread, shared inbox send gate,
   Redis pool 1000. First room frame 70 → 16 ms, typing under load 149 → 18 ms. Details in
   `phases/async-delivery/`.
-- **C4 privacy (planned, 3 Dec):** `plans/c4-privacy.md`, Avk: all recommended (receipts on by
-  default, reciprocal, "Seen" / "Seen by N", hide online status reciprocal, no typing hide,
-  muted chats as usual). Next after the sign-out fix.
+- **C4 privacy:** PR #48 (merged 4 Dec). `plans/c4-privacy.md`, Avk: all recommended (receipts
+  on by default, reciprocal, "Seen" / "Seen by N", hide online status reciprocal, no typing hide,
+  muted chats as usual). Settings → Privacy, `seen` frame to authors, receipt endpoint. Details in
+  `phases/privacy/`.
+- **C3 whispers (planned, 4 Dec):** `plans/c3-whispers.md`, Avk: all recommended (`/whisper` +
+  chip, replies forced to same people, non-recipients see nothing, fixed recipients, any number but
+  not the whole group, `/me` whispers allowed). Building on `dev-whispers`.
 
 ## Roadmap
 
 Plan v1.2 (3 Dec 2026, `plans/next-phases-plan-v1.2.md`): P11e tab-sync fix
 (MERGED #43) → release v1.3.0 (#44, #45 merged; tag pending, Avk pushes it) → P13 async
-delivery (MERGED #46) → sign-out closes other sockets (small PR, Avk 4 Dec) → C4 privacy →
-C3 whispers → C2 quiet hours (Avk 3 Dec order) → C1 catch-up, C5 guest rooms later.
+delivery (MERGED #46) → sign-out closes other sockets (MERGED #47) → C4 privacy (MERGED #48) →
+C3 whispers (building) → C2 quiet hours (Avk 3 Dec order) → C1 catch-up, C5 guest rooms later.
 
 
 Decided after P10d (29 Nov 2026):
