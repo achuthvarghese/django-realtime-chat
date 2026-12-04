@@ -1,0 +1,27 @@
+{% extends "account/settings/base.html" %}
+{% load static %}
+{% block heading %}Privacy{% endblock %}
+{% block section %}
+<section class="card settings__section" aria-labelledby="privacy-label">
+    <h2 id="privacy-label">What others can see</h2>
+    <p class="muted">These follow your account to every device. They work both ways: what you hide from others, you don’t see from them either.</p>
+    <form method="post" action="{% url 'account:settings_privacy' %}" class="settings__form settings__privacy" data-privacy-form>
+        {% csrf_token %}
+        <div class="settings__check-group">
+            <label class="check"><input type="checkbox" name="read_receipts" value="on" aria-describedby="privacy-receipts-hint"{% if pref.read_receipts %} checked{% endif %}> Share read receipts</label>
+            <p class="field__hint" id="privacy-receipts-hint">When off, people won’t see when you’ve read their messages, and you won’t see when they’ve read yours.</p>
+        </div>
+        <div class="settings__check-group">
+            <label class="check"><input type="checkbox" name="show_online" value="on" aria-describedby="privacy-online-hint"{% if pref.show_online %} checked{% endif %}> Show when I’m online</label>
+            <p class="field__hint" id="privacy-online-hint">When off, you appear offline to everyone, and you won’t see who else is online.</p>
+        </div>
+        <p class="field__hint settings__status" role="status" data-privacy-status></p>
+        <noscript><div><button class="btn btn--primary" type="submit">Save privacy settings</button></div></noscript>
+    </form>
+</section>
+{% endblock %}
+
+{% block scripts %}
+{{ block.super }}
+<script src="{% static 'account/js/settings-privacy.js' %}" defer></script>
+{% endblock %}
