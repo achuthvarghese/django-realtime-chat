@@ -6,6 +6,58 @@ into `dev`, and a release takes `dev` into `master` (see
 
 ## Unreleased
 
+## Phase C3: whispers
+
+### Added
+- Whispers: in a group, send a message that only you and the people you pick
+  can see. Type `/whisper @name text` (`/whisper @a @b text` for several people),
+  or press **Whisper** on someone's message to fill in `/whisper @name `. Put
+  `/me` after the names to send an action, as in `/whisper @a /me waves`.
+  Whispers are not for direct chats.
+- Whisper mode: after a `/whisper` is delivered, a chip above the composer
+  reads "Whispering to A, B" with a × button. Normal text goes to those people
+  until you stop. Esc in an empty composer also stops.
+- Replies to a whisper stay with the same people. The reply bar reads "Whisper
+  reply to A, B".
+- Whispers have a dashed box and a label line: "Whisper to A, B" for the
+  sender, "Whisper to you, B" for a recipient. The room list previews a
+  whisper as "Whisper: …", and search results show the label.
+- Socket: `save_message` takes an optional `whisper_to` list of usernames. A
+  refused whisper gets one of the fixed 400 errors in
+  [websocket-protocol.md](./docs/websocket-protocol.md#whispers-whisper_to).
+- JSON: every message carries `whisper_to` (`null` for normal messages, or a
+  list of `{username, name}`). Room objects carry `last_whisper`, and search
+  results carry `whisper_to`.
+- Migration `chat/0011_message_whisper` adds `whisper` and `whisper_to` to
+  `Message`, and the constraint `message_system_not_whisper`.
+- Demo data: one whisper from `maya` to `arjun` in Design team.
+- Notifications: the body of a whisper starts with "Whisper: ". Non-recipients
+  get no notification.
+
+### Changed
+- Whispers never reach anyone outside the audience: no row, frame, unread or
+  mention count, notification, typing, search hit, preview or receipt. Edits,
+  deletes and reactions go to the audience only, and @mentions inside a whisper
+  only match its recipients.
+- Under a whisper, read receipts name the readers. "Seen by everyone" is not
+  shown there.
+- Typing isn't sent while you're in whisper mode, writing a whisper reply, or
+  typing a line that starts with `/`.
+- A `/word` that isn't a command is no longer sent as plain text. The
+  composer keeps it and says "Unknown command /wisper. Start with // to send it
+  as text." `//text` sends `/text`.
+- A message that starts with `/whisper` but names nobody is refused on the
+  server, so a mistyped command never shows its text to everyone.
+
+### Fixed
+- `/leave` in a group failed with HTTP 400 because it posted an empty
+  multipart body. It now posts a URL-encoded form.
+
+### Tests
+- `chat/test_whispers.py` (73 tests): audience rules for every frame, inbox
+  event, count, notification, mention, preview, search, history and receipt;
+  the refusals; replies; the `/whisper` guard; and a re-added recipient.
+
 ## Phase C4: privacy
 
 ### Added

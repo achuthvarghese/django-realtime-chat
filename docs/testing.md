@@ -41,6 +41,7 @@ RELAY_TEST_REDIS_URL=redis://localhost:6379/0 pytest
 | `chat/test_palette.py` | Message search, `/me` action messages, delete for everyone with Clear history, and the `/chat/?room=&message=` jump parameter, listed below |
 | `chat/test_mute.py` | Mute and Settings → Notifications, listed below |
 | `chat/test_notifications.py` | Browser notifications, listed below |
+| `chat/test_whispers.py` | Whispers (phase C3): sending and its refusals, replies, frames, inbox, reading, clearing, query counts, the `/whisper` guard, and re-added members, listed below |
 | `chat/test_polish.py` | Phase 11c: `room_read` and `mark_read` (`TestRoomRead`, `TestRoomReadFrame`), `added_by` on `room_added` (`TestAddedBy`), and a correct 2FA code clearing the account's failures (`TestTwoFactorCountersClear`) |
 | `chat/test_async_delivery.py` | Phase 13 async consumers: room frames arrive before a slow counts call, a busy database thread doesn't delay another room's frames, a removal or session revoke while connecting is refused or closed, order of after-commit frames (`clear_room`, saves, `room_activity` before `notify`), a locked database after the save keeps the socket and the message, a failed second call is logged, inbox presence reaching every contact, and (fix round) follow-up lifecycle: disconnect right after a save still delivers inbox updates, a cancelled disconnect doesn't cancel the follow-up, the grace period, unretrieved `BaseException`s, a failed send still schedules the follow-up, a member removed before the follow-up gets nothing, monotonic `mark_read`, typing not delayed by another socket's database work (and refused after removal), and the inbox send concurrency bound, shared across concurrent calls. Timing uses `threading.Event` gates, not sleeps or ratios |
 | `chat/test_fanout.py` | Faster fan-out: per-member counts in one query, the inbox event's `counts`, batched inbox sends and rate limits, and the bounded room summaries, listed below |
@@ -189,6 +190,21 @@ so later tests see every table.
 
 The `?room=` redirect tests (non-member, malformed id, unknown, removed,
 deleted, other endpoints keep their 404s) sit with the chat view tests.
+
+`chat/test_whispers.py` (whispers: every test about a leak proves that a
+non-recipient in the same group gets no frame, count, notification or row):
+
+| Class | Covers |
+| --- | --- |
+| `TestSending` | Recipients reach the sender and the recipients only; the saved audience and the `whisper_to` snapshot; names deduplicated and your own ignored; an action whisper; `null` and `[]` are normal messages; direct chats, unknown, non-member, former-member and everyone-else names refused with the fixed errors (only to the sender); a removed member can't whisper; system messages can't be whispers; deleting a recipient's account shrinks the label |
+| `TestReplies` | A reply to a whisper is a whisper to the same people, whatever `whisper_to` says (a different list is refused); a non-recipient can't reply; a whisper can reply to a normal message; a reply when the others have left is refused; a non-recipient never gets the quote, which reads unavailable |
+| `TestRoomFrames` | Edits, deletes and reactions reach the audience only; a non-recipient can't edit or delete; edit mentions use the audience only |
+| `TestInbox` | `room_activity`, unread and mention counts, notifications, reply and reaction notifications, and `room_refresh` only for the audience |
+| `TestReading` | History and search hide whispers from non-recipients; the label survives a clear and someone leaving; room previews and summaries follow the audience; receipts count only the audience; a non-recipient's read sends no `seen` frame; clearing keeps the recipient snapshot; **Also delete my messages** names only the audience |
+| `TestClearing` | Clearing history and "delete for everyone" still work on whispers |
+| `TestQueries` | History and search, and room summaries, take the same number of queries for a full room as for an empty one |
+| `TestWhisperCommandGuard` | Text that starts with `/whisper` and has no names is refused (including `/whisper@name` and after zero-width characters); other text is a normal message; `/whisper` text with names is a whisper |
+| `TestRejoinAndForeignAudience` | A re-added recipient regains the whisper and its replies; a normal reply with a foreign `whisper_to` creates nothing |
 
 WebSocket tests use `channels.testing.WebsocketCommunicator` against the full
 ASGI application, so routing and origin validation are exercised too. Mark

@@ -17,6 +17,11 @@ when the speaker changes.
 - **Replies**: reply to any message; the reply shows a live quote of the
   original, and clicking the quote jumps to it. People who can't see the
   original only see "Original message unavailable".
+- **Whispers**: in a group, send a message to some of its members only, with
+  `/whisper @name text` or the **Whisper** button on someone's message. Only
+  you and the people you picked see it; late joiners don't. Replies to a
+  whisper stay with the same people. See
+  [Whispers](./docs/screens.md#whispers).
 - **Reactions**: react to any text or `/me` message with one of six emoji
   (👍 ❤️ 😂 😮 😢 🎉). Chips show the count and who reacted, and update live
   for everyone who can see the message.
@@ -25,7 +30,7 @@ when the speaker changes.
   replies to you, show an "@" next to the unread count.
 - **Command palette and search**: press Ctrl K (⌘K on a Mac) on the chat page
   to search your chats, people and messages. Type `/` in the composer for
-  `/clear`, `/invite`, `/leave` and `/me`. See
+  `/clear`, `/invite`, `/leave`, `/me` and `/whisper`. See
   [The command palette](./docs/screens.md#command-palette-and-search).
 - **Keyboard shortcuts**: press ? on the chat page for a sheet that lists
   every shortcut. See [Keyboard shortcuts](./docs/screens.md#keyboard-shortcuts).
