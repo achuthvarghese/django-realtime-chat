@@ -1251,6 +1251,8 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
     border-radius: var(--radius-md, 8px);
     background: color-mix(in srgb, var(--accent) 7%, transparent);
     min-width: 0;
+    width: fit-content;
+    max-width: 100%;
 }
 .msg__whisper {
     margin: 0 0 2px;
