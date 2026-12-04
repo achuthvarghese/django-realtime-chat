@@ -80,6 +80,8 @@
 | #44 | dev-release-v1.3.0 | CHANGELOG: v1.3.0 release notes (into `dev`; Unreleased split into P11e/11d/11b sections) |
 | #45 | dev → master | Release v1.3.0 (merged 3 Dec, merge commit ed8cb03); dev fast-forwarded to ed8cb03 |
 | #46 | dev-async-delivery | Phase 13: async delivery (into `dev`, merged 4 Dec) |
+| #47 | dev-signout-sockets | Sign-out closes the browser's other tabs (into `dev`, merged 4 Dec) |
+| #48 | dev-privacy-settings | Phase C4: privacy (into `dev`, open) |
 
 ## Key decisions
 
