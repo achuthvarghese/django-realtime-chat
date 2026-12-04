@@ -253,6 +253,9 @@ class Command(BaseCommand):
         for username, values in data.NOTIFY.items():
             Preference.objects.update_or_create(user=users[username], defaults=values)
 
+        for username, values in data.PRIVACY.items():
+            Preference.objects.update_or_create(user=users[username], defaults=values)
+
         for username in data.RECOVERY_CODES:
             self.recovery_codes[username] = recovery.generate(users[username])
 

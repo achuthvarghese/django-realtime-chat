@@ -1,0 +1,13 @@
+{% extends "account/settings/base.html" %}
+{% block heading %}Privacy{% endblock %}
+{% block section %}
+{# Placeholder from backend-dev; frontend-dev replaces this file. #}
+<section class="card settings__section">
+    <form method="post" action="{% url 'account:settings_privacy' %}" class="settings__form">
+        {% csrf_token %}
+        <label class="check"><input type="checkbox" name="read_receipts" value="on"{% if pref.read_receipts %} checked{% endif %}> Share read receipts</label>
+        <label class="check"><input type="checkbox" name="show_online" value="on"{% if pref.show_online %} checked{% endif %}> Show when I'm online</label>
+        <button class="btn" type="submit">Save</button>
+    </form>
+</section>
+{% endblock %}

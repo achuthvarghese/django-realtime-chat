@@ -17,6 +17,7 @@ from account.forms import (
     AppearanceForm,
     LoginVerifyForm,
     NotificationsForm,
+    PrivacyForm,
     ProfileForm,
     RecoverForm,
     RecoveryCodesForm,
@@ -29,6 +30,7 @@ from account.forms import (
 )
 from account.models import Preference
 from account.usernames import tidy
+from chat import presence
 from chat import services as chat_services
 from chat.presenters import display_name, initials
 from core import ratelimit, theme
@@ -243,6 +245,7 @@ SETTINGS_SECTIONS = [
     ("profile", "Profile", "account:settings_profile"),
     ("appearance", "Appearance", "account:appearance"),
     ("notifications", "Notifications", "account:notifications"),
+    ("privacy", "Privacy", "account:settings_privacy"),
     ("security", "Security", "account:settings_security"),
 ]
 
@@ -653,3 +656,34 @@ def unmute(request):
         count = len(unmuted)
         messages.success(request, f"Unmuted {count} chat{'s' if count != 1 else ''}.")
     return redirect("account:notifications")
+
+
+@login_required
+@require_http_methods(["GET", "POST"])
+def settings_privacy(request):
+    """GET shows the Privacy section. POST saves the two switches (an
+    unchecked box is off): JSON for scripts, a redirect back otherwise.
+    Scripts save one switch at a time (`field`); the no-JS form saves both."""
+    if request.method == "GET":
+        return render_settings(
+            request, "privacy", pref=Preference.for_user(request.user)
+        )
+    form = PrivacyForm(request.POST)
+    form.is_valid()  # booleans: always valid; missing means off
+    field = request.POST.get("field")
+    if field is not None and field not in Preference.PRIVACY_FIELDS:
+        if _wants_json(request):
+            return JsonResponse({"ok": False, "error": "Unknown setting"}, status=400)
+        return redirect("account:settings_privacy")
+    fields = [field] if field else Preference.PRIVACY_FIELDS
+    before = Preference.for_user(request.user).show_online
+    pref = save_preference(request.user, {f: form.cleaned_data[f] for f in fields})
+    if pref.show_online != before:
+        # Contacts and the user's own tabs learn the new state now.
+        presence.visibility_changed(request.user)
+    if _wants_json(request):
+        return JsonResponse(
+            {"ok": True, **{f: getattr(pref, f) for f in Preference.PRIVACY_FIELDS}}
+        )
+    messages.success(request, "Privacy settings saved.")
+    return redirect("account:settings_privacy")

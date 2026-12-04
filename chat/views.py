@@ -24,6 +24,7 @@ from chat.presenters import (
     room_title,
     rooms_for,
 )
+from chat.receipts import receipt_for
 from chat.services import (
     MAX_GROUP_NAME,
     RoomError,
@@ -137,6 +138,7 @@ def chat(request):
     room_messages = []
     has_more = False
     members = []
+    receipt = None
 
     room_id = request.GET.get("room")
     if room_id:
@@ -163,6 +165,7 @@ def chat(request):
             return redirect("chat:chat")
         room_messages, has_more = history_page(room, request.user)
         members = room_members(room)
+        receipt = receipt_for(request.user, room)
 
     me = display_name(request.user)
     context = {
@@ -177,6 +180,8 @@ def chat(request):
         "reaction_emoji": reaction_emoji_table(),
         "room_members": members,
         "jump_message_id": jump_message_id,
+        # The viewer's read receipt (chat/receipts.py), or None.
+        "receipt": receipt,
     }
     return render(request, "chat/chat.html", context)
 

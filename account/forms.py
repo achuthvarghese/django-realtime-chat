@@ -397,3 +397,10 @@ class NotificationsForm(forms.Form):
         required=False, label="Reactions to your messages"
     )
     notify_show_text = forms.BooleanField(required=False, label="Show message text")
+
+
+class PrivacyForm(forms.Form):
+    """The privacy switches. A box left unchecked turns its switch off."""
+
+    read_receipts = forms.BooleanField(required=False, label="Share read receipts")
+    show_online = forms.BooleanField(required=False, label="Show when I'm online")

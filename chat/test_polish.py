@@ -82,8 +82,9 @@ class TestRoomRead:
     ):
         presence.mark_read(maya, room)
         say(room, arjun)
-        # Old read time, the write, one EXISTS over the newly read range.
-        with django_assert_max_num_queries(3):
+        # Old read time, the write, one EXISTS over the newly read range, and
+        # the four queries that tell the authors it was seen (chat/receipts.py).
+        with django_assert_max_num_queries(7):
             presence.mark_read(maya, room, notify=True)
         assert len(presence_sends) == 1
 
