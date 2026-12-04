@@ -25,6 +25,16 @@ into `dev`, and a release takes `dev` into `master` (see
   nobody online; changing it updates all your tabs through a fresh
   `presence_snapshot`.
 
+## Sign-out closes the browser's other tabs
+
+### Fixed
+- Signing out in one tab now signs out that browser's other open tabs too.
+  Before, their sockets stayed open with the old user and could still send
+  messages. Each socket joins a group named by a hash of its session key;
+  sign-out sends `session.revoked` there, so those tabs close with `4001`,
+  reconnect, get `4401` and go to sign-in. Other browsers and devices stay
+  signed in.
+
 ## Phase 13: async delivery
 
 ### Changed

@@ -75,6 +75,13 @@ in the browser that made the change. The revoke happens when:
   views, for example in the admin or by `reset_password` (also with
   `--remove-2fa`).
 
+Each socket opened with a session cookie also joins `session_<hash>` (a
+SHA-256 prefix of the session key, never the key itself:
+`chat/realtime.py: session_group`). **Signing out** sends `session.revoked`
+to that group only, so the browser's other tabs close with `4001`, reconnect,
+get `4401` and go to sign-in. The person's other browsers and devices are not
+affected.
+
 The browser reconnects after 300 ms. If its session is still valid, the socket
 opens again. If the session was revoked, the socket is accepted and closed
 with `4401`, and the page goes to sign-in. Quick reconnects are not repeated
