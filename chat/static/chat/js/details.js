@@ -68,9 +68,12 @@
     // closes it.
     const replying = () => {
         const bar = document.getElementById("reply-bar");
-        if (!bar || bar.hidden) return false;
         const focused = document.activeElement;
-        return !!focused && (bar.contains(focused) || !!focused.closest("#composer"));
+        if (!focused) return false;
+        if (bar && !bar.hidden && (bar.contains(focused) || focused.closest("#composer"))) return true;
+        // Whisper mode: Escape in an empty composer ends it (chat.js) before the panel.
+        const chip = document.querySelector("[data-whisper-chip]");
+        return !!chip && !chip.hidden && focused.id === "message" && focused.value === "";
     };
     document.addEventListener(
         "keydown",

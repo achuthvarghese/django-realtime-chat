@@ -258,7 +258,7 @@ The sheet lists only shortcuts the app has:
 | Writing | ↑ (empty box) | Edit your last message |
 | Writing | @ | Mention someone |
 | Writing | / (at the start) | Open the commands |
-| Writing | Esc | Cancel a reply |
+| Writing | Esc | Cancel a reply or stop whispering |
 | Messages | ↑ and ↓ | Move to the previous or next message |
 | Messages | Home and End | Go to the first or last loaded message |
 | Messages | ← and → | Move between reactions in the picker |
@@ -461,15 +461,59 @@ close". The list is only for the command name; a command that takes words
 | `/invite @name` | Groups only | Adds the person to the group at once. After `/invite `, the list shows people who aren't members yet. Without a name, the notice reads "Say who to invite, like /invite @name." |
 | `/leave` | Groups only | Asks the same question as the Details panel's Leave button, then leaves |
 | `/me text` | Any chat | Sends `text` as a `/me` line. Empty text gets "Add some words after /me." |
+| `/whisper @a @b text` | Groups only | Sends `text` privately to the people named; see [Whispers](#whispers). With no text it only starts whisper mode |
 
 - Commands are not case sensitive: `/ME` works.
-- In a direct chat, `/invite` and `/leave` aren't in the list. Typing them and
-  pressing Enter shows "/invite works in groups only." (or `/leave`) and sends
-  nothing.
+- In a direct chat, `/invite`, `/leave` and `/whisper` aren't in the list.
+  Typing `/invite` or `/leave` and pressing Enter shows "/invite works in
+  groups only." (or `/leave`) and sends nothing; `/whisper` shows "Whispers are
+  for groups."
 - A `/word` that isn't a command is sent as plain text. So is a command name
   followed by words it doesn't take, such as `/clear now`.
 - While you're writing a reply, `/me` can't be a reply. The reply bar closes,
   the toast says "/me can’t be a reply.", and the action is sent without a reply.
+
+#### Whispers
+
+A whisper is a message in a **group** that only you and the people you pick
+can see. It never appears for anyone else: no row, no placeholder, no unread
+count, no notification, no search hit.
+
+- **Sending**: type `/whisper `, then `@` and a name. The same `@` list as for
+  mentions opens, but only members other than you are offered. Pick one or
+  more (`/whisper @maya @lee`), then the text: `/whisper @maya @lee meet at
+  two`. `/whisper @maya /me waves` sends a `/me` action as a whisper. You
+  can't whisper to yourself, to someone who isn't in the chat ("@name isn’t in
+  this chat."), or to everyone else in the group ("That’s everyone here. Send
+  it as a normal message."); in a direct chat you get "Whispers are for
+  groups." The server checks all of this too and its message shows in the same
+  notice (the text you typed comes back into the box).
+- **Whisper mode**: after a whisper goes out, a chip above the composer reads
+  "Whispering to Maya, Lee" with a × button ("Stop whispering"). While it is
+  there, normal text (and `/me`) is sent as a whisper to those people, and the
+  placeholder reads "Whisper to Maya, Lee". `/whisper @a @b` with no text
+  starts the mode without sending. × or Esc in an empty composer ends it
+  ("Stopped whispering"; Esc cancels a reply first, and closes the Details
+  panel only after that). The mode is kept in the page for this chat only. If
+  someone in it leaves the group, they drop out of the chip.
+- **Replying to a whisper** makes a whisper to the same people. The reply bar
+  reads "Whisper reply to Maya, Lee" (the sender and the other recipients,
+  not you) and the placeholder "Whisper reply to ...". The chip isn't needed
+  and the typed names aren't sent; the server sets the audience.
+- **No typing indicator** is sent while whisper mode is on, while writing a
+  whisper reply, or while the line starts with `/whisper`.
+- **In the transcript** a whisper is a dashed, tinted box with a label line in
+  real text: "Whisper to Maya, Lee" for the sender, "Whisper to you, Lee" for a
+  recipient. A run of whispers from one person to the same people shows the
+  label once (the later rows keep it as screen-reader-only text). The label
+  keeps the names from when it was sent. A deleted whisper keeps its style.
+  The style uses only theme tokens, so it follows every palette, light and
+  dark, and the dashed edge doesn't depend on colour alone.
+- **Room list**: when the latest message you can see is a whisper, its preview
+  starts "Whisper: " (instead of "You: "). Other people's lists don't change.
+  This needs `last_whisper` on the room summary; without it no prefix shows.
+- **Search and palette**: a whisper hit starts with "Whisper to ...: " before
+  the excerpt (needs `whisper_to` on the search result).
 
 #### When the open room goes away
 
