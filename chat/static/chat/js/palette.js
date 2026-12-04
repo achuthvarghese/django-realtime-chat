@@ -151,24 +151,48 @@
         return rows;
     }
 
+    // "Whisper to A, B" ("to you, B" as a recipient) for a whisper hit, else "".
+    function whisperLabel(hit) {
+        if (!Array.isArray(hit.whisper_to)) return "";
+        let me = "";
+        try {
+            me = JSON.parse(document.getElementById("me")?.textContent || '""');
+        } catch (error) {
+            console.warn("Relay: couldn't read the signed-in user.", error);
+        }
+        const list = hit.whisper_to.filter((w) => w && typeof w.username === "string");
+        const names = list.filter((w) => w.username !== me).map((w) => w.name || w.username);
+        const parts = list.some((w) => w.username === me) ? ["you", ...names] : names;
+        return parts.length ? `Whisper to ${parts.join(", ")}` : "Whisper";
+    }
+
     function messageRows(query, found) {
-        return found.map((hit) => ({
-            key: `message:${hit.id}`,
-            label: `${hit.room.title}, ${hit.name}: ${hit.excerpt}`,
-            build(el) {
-                el.append(
-                    avatar(hit.initials, false),
-                    ...rowBody(`${hit.room.title} · ${hit.name}`, highlight(hit.excerpt, query), shortWhen(hit.created_at))
-                );
-            },
-            run: () => {
-                if (currentRoom && hit.room.id === currentRoom) {
-                    document.dispatchEvent(new CustomEvent("relay:jump-to", { detail: { room: currentRoom, id: hit.id } }));
-                } else {
-                    window.location.assign(hit.url);
-                }
-            },
-        }));
+        return found.map((hit) => {
+            const whisper = whisperLabel(hit);
+            return {
+                key: `message:${hit.id}`,
+                label: `${whisper ? `${whisper}, ` : ""}${hit.room.title}, ${hit.name}: ${hit.excerpt}`,
+                build(el) {
+                    let sub = highlight(hit.excerpt, query);
+                    if (whisper) {
+                        const tag = document.createElement("span");
+                        tag.className = "palette__whisper";
+                        tag.textContent = `${whisper}: `;
+                        const wrap = document.createDocumentFragment();
+                        wrap.append(tag, sub);
+                        sub = wrap;
+                    }
+                    el.append(avatar(hit.initials, false), ...rowBody(`${hit.room.title} \u00b7 ${hit.name}`, sub, shortWhen(hit.created_at)));
+                },
+                run: () => {
+                    if (currentRoom && hit.room.id === currentRoom) {
+                        document.dispatchEvent(new CustomEvent("relay:jump-to", { detail: { room: currentRoom, id: hit.id } }));
+                    } else {
+                        window.location.assign(hit.url);
+                    }
+                },
+            };
+        });
     }
 
     // A person you have no chat with yet: start one (the server redirects

@@ -1240,3 +1240,61 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
     .receipt__more { min-height: 44px; min-width: 44px; padding: 0 var(--space-3); margin: -14px calc(-1 * var(--space-3)); position: relative; z-index: 1; }
     .receipt__list li { padding: var(--space-1) 0; }
 }
+
+/* Whispers: a message only the sender and the chosen people see. A dashed
+   box and a tint on the body, and a label line in real text ("Whisper to
+   you, Maya"), so it never relies on colour alone. Tokens only: it follows
+   every palette, light and dark, and both densities. */
+.msg--whisper .msg__body {
+    padding: 4px var(--space-2) 6px;
+    border: 1px dashed color-mix(in srgb, var(--accent) 60%, var(--fg));
+    border-radius: var(--radius-md, 8px);
+    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    min-width: 0;
+}
+.msg__whisper {
+    margin: 0 0 2px;
+    font-size: var(--text-xs);
+    font-weight: 700;
+    color: color-mix(in srgb, var(--accent) 55%, var(--fg));
+}
+.msg__whisper.visually-hidden { margin: 0; }
+.msg--whisper .msg__quote { background: transparent; }
+@media (forced-colors: active) {
+    .msg--whisper .msg__body { border-color: CanvasText; }
+}
+
+/* The whisper-mode chip sits on the composer like the reply bar (they stack:
+   chip, reply bar, composer). */
+.composer__whisper {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    margin: 0 var(--space-3);
+    padding: 4px 6px 4px var(--space-3);
+    border: 1px dashed color-mix(in srgb, var(--accent) 60%, var(--fg));
+    border-bottom: 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+    background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+    font-size: var(--text-sm);
+}
+.composer__whisper[hidden] { display: none; }
+.composer__whisper-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.composer__whisper-names { font-weight: 700; color: var(--fg); }
+.composer__whisper-close { flex: none; font-size: 18px; }
+.chat-main:has(.composer__whisper:not([hidden])) .composer {
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+}
+.composer__whisper:not([hidden]) ~ .reply-bar:not([hidden]) { border-radius: 0; border-top-style: dashed; }
+.chat-main:has(.composer:focus-within) .composer__whisper { border-color: var(--accent); }
+.reply-bar--whisper .reply-bar__name { color: color-mix(in srgb, var(--accent) 55%, var(--fg)); }
+@media (max-width: 599px) {
+    .composer__whisper { margin: 0 var(--space-2); }
+}
+@media (pointer: coarse) {
+    .composer__whisper-close { min-width: 44px; min-height: 44px; }
+}
+
+/* A whisper hit in search results. */
+.palette__whisper { font-weight: 700; color: color-mix(in srgb, var(--accent) 55%, var(--fg)); }
