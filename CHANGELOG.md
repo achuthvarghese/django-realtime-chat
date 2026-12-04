@@ -4,6 +4,48 @@ Changes are grouped by rework phase. Each phase lands as its own pull request
 into `dev`, and a release takes `dev` into `master` (see
 [docs/branching.md](./docs/branching.md)).
 
+## Unreleased
+
+## Phase 13: async delivery
+
+### Changed
+- `ChatConsumer` and `InboxConsumer` are async. Database work runs in short
+  sync calls; sending, group joins and every channel layer event handler no
+  longer wait for the one thread Channels runs database work on, so a busy
+  room doesn't delay other sockets' frames. Frame shapes, close codes, error
+  texts and per-socket order are unchanged.
+- A new message is saved in one call and its room frames go out before the
+  second call works out everyone's counts and notifications.
+- Edits and deletes send their room-list refreshes together instead of one
+  blocking send per person.
+- Typing frames no longer wait for the shared database thread: membership is
+  kept in memory and re-checked every 5 seconds at most.
+- Inbox group sends are bounded (20 at once across the process), and the
+  channel layer's Redis pool allows 1,000 connections (`REDIS_MAX_CONNECTIONS`,
+  redis-py's default is 100), so about 150 tabs closing at once no longer
+  fail with "Too many connections". In such a burst a contact may still miss
+  an offline `presence` frame now and then; the 30-second ping snapshot fixes
+  it.
+- Measured with 50 members, 2 tabs each and Redis: a new message reaches the
+  other members' room sockets in about 16 ms instead of 70 ms (last room frame
+  93 to 23 ms, last inbox frame 166 to about 125 ms); typing in another room
+  while a big group sends @all arrives in about 18 ms instead of 149 ms.
+  Queries per message are unchanged.
+
+### Fixed
+- A locked database right after a message was saved (marking the room read)
+  closed the sender's socket and the message reached nobody live. It is now
+  logged and the message is delivered.
+- `mark_read` is monotonic: the sender's follow-up could move the read marker
+  back past a later `read` frame.
+- Closing a socket right after a save no longer cancels the background
+  follow-up (inbox counts, notifications); the wait is bounded and logged on
+  timeout, and a failed send no longer skips the follow-up.
+- Background follow-up failures are logged instead of "Task exception was
+  never retrieved".
+- A member removed between a save and its follow-up no longer receives room
+  activity or a mention notification.
+
 ## v1.3.0 (2026-12-03)
 
 Adds a command palette with message search and slash commands, a keyboard

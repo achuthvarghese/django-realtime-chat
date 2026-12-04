@@ -1,11 +1,14 @@
+import asyncio
 import json
 import logging
 import time
 import uuid
 from enum import Enum
+from functools import partial
 
-from asgiref.sync import async_to_sync
-from channels.generic.websocket import WebsocketConsumer
+from channels.consumer import get_handler_name
+from channels.db import database_sync_to_async
+from channels.generic.websocket import AsyncWebsocketConsumer
 from django.db import IntegrityError, OperationalError, transaction
 from django.utils import timezone
 
@@ -18,7 +21,7 @@ from chat import (
     realtime,
     services,
 )
-from chat.models import Message, Reaction, Room
+from chat.models import Membership, Message, Reaction, Room
 from chat.presenters import (
     display_name,
     mentions_data,
@@ -26,7 +29,7 @@ from chat.presenters import (
     message_data,
     reactions_for_message,
 )
-from chat.realtime import inbox_group, room_group, send_to_inboxes, user_group
+from chat.realtime import inbox_group, room_group, user_group
 from core import ratelimit
 
 MAX_MESSAGE_LENGTH = 4000
@@ -44,6 +47,14 @@ FLOOD_STRIKES = 20
 CANT_REPLY = "You can't reply to that message"
 INVALID_KIND = "Invalid message kind"
 ACTION_CANT_REPLY = "/me can't be a reply"
+
+# How long disconnect waits for the last message's background follow-up
+# (inbox updates, notifications) before leaving the groups anyway.
+FOLLOWUP_GRACE = 10
+# Typing frames trust the in-memory membership state for this many seconds,
+# then check the database again (so they never queue behind other sockets'
+# database work on every frame).
+TYPING_MEMBER_TTL = 5.0
 
 logger = logging.getLogger(__name__)
 
@@ -86,31 +97,77 @@ WRITE_FRAMES = {
 }
 
 
-def join_user_group(consumer):
+async def join_user_group(consumer):
     """Listen for this user's session revocations (see account/sessions.py)."""
     consumer.user_group_name = user_group(consumer.user.pk)
-    async_to_sync(consumer.channel_layer.group_add)(
+    await consumer.channel_layer.group_add(
         consumer.user_group_name, consumer.channel_name
     )
 
 
-def leave_user_group(consumer):
+async def leave_user_group(consumer):
     """Always last in disconnect; a failure here is logged, not raised."""
     name = getattr(consumer, "user_group_name", None)
     if not name:
         return
     try:
-        async_to_sync(consumer.channel_layer.group_discard)(name, consumer.channel_name)
+        await consumer.channel_layer.group_discard(name, consumer.channel_name)
     except Exception:
         logger.exception("Could not leave user group: user=%s", consumer.user.pk)
 
 
-class ChatConsumer(WebsocketConsumer):
+def error_frame(message, code=400, for_frame=None):
+    frame = {
+        "type": WSChatType.ERROR.value,
+        "code": code,
+        "message": message,
+        "ts": timezone.now().isoformat(),
+    }
+    if for_frame is not None:
+        frame["for"] = for_frame
+    return frame
+
+
+class PureDispatchMixin:
+    """Run handlers without Channels' `aclose_old_connections()` step.
+
+    AsyncConsumer.dispatch calls it before every frame and event; it is a
+    `sync_to_async` call on the one thread all database work shares, so each
+    message would queue behind whatever that thread is doing, and sending
+    would wait for the database after all. Nothing here needs it: handlers
+    touch the database only through `database_sync_to_async`, which closes
+    stale connections around each call itself."""
+
+    async def dispatch(self, message):
+        handler = getattr(self, get_handler_name(message), None)
+        if handler is None:
+            raise ValueError("No handler for message type %s" % message["type"])
+        await handler(message)
+
+
+class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
     """One WebSocket per open room.
 
     Only authenticated members of the room may connect. Clients send JSON
     objects with a ``type`` of ``save_message`` or ``clear_room``; see
     docs/websocket-protocol.md.
+
+    The consumer is async so that sending never occupies the one thread
+    Channels runs all database work on. Everything that touches the database
+    is a plain method (the "sync core", `handle_frame` and the `handle_*`
+    methods below) called through `database_sync_to_async`; it does not send
+    anything itself but returns an outbox, a list of items the async layer
+    then sends in order:
+
+    - ("json", frame): a frame for this socket
+    - ("room", event): a channel layer event for the room group
+    - ("inboxes", [(user pk, event), ...]): events for users' inbox sockets
+    - ("close", code): close this socket (nothing after it is sent)
+    - ("then", function): another sync call, run in the background after
+      the items before it were sent; it returns an outbox of its own
+
+    A transaction.atomic block and the on_commit sends queued inside it
+    always stay within one sync call, never across an await.
     """
 
     room = None
@@ -120,48 +177,80 @@ class ChatConsumer(WebsocketConsumer):
     # "for" so the client can tell which request failed.
     current_frame = None
     flood_strikes = 0
+    # What the sync core in progress will send (see the class docstring).
+    out = ()
+    # The newest background follow-up (see "then"); the next one waits for it
+    # so a socket's follow-ups run in the order they were queued.
+    followup = None
+    # In-memory membership state for typing frames only: set at connect,
+    # cleared by membership_revoked / room_deleted, rechecked after a TTL.
+    member_ok = False
+    member_checked = 0.0
 
-    def connect(self):
+    async def connect(self):
         self.user = self.scope.get("user")
         if self.user is None or not self.user.is_authenticated:
             # Accept first: a close before accept is an HTTP 403 to the
             # browser (a bare 1006), so the page couldn't tell it was signed
             # out and would retry forever.
-            self.accept()
-            self.close(code=CloseCode.UNAUTHENTICATED)
+            await self.accept()
+            await self.close(code=CloseCode.UNAUTHENTICATED)
             return
 
         # First, so a revoke sent while we connect can't be missed.
-        join_user_group(self)
-        self.room = self.get_room(self.scope["url_route"]["kwargs"].get("room_id"))
+        await join_user_group(self)
+        self.room = await database_sync_to_async(self.get_room)(
+            self.scope["url_route"]["kwargs"].get("room_id")
+        )
         if self.room is None:
-            self.reject(404, "Room not found", CloseCode.NOT_FOUND)
+            await self.reject(404, "Room not found", CloseCode.NOT_FOUND)
             return
 
         # Join the group before checking membership: if the user is removed
         # in between, the revoke event reaches this socket. Checking first
         # would leave a window where the revoke is missed for good.
         group_name = room_group(self.room.id)
-        async_to_sync(self.channel_layer.group_add)(group_name, self.channel_name)
-        if not self.room.members.filter(pk=self.user.pk).exists():
-            async_to_sync(self.channel_layer.group_discard)(
-                group_name, self.channel_name
+        await self.channel_layer.group_add(group_name, self.channel_name)
+        if not await database_sync_to_async(self.is_member)():
+            await self.channel_layer.group_discard(group_name, self.channel_name)
+            await self.reject(
+                403, "You are not a member of this room", CloseCode.FORBIDDEN
             )
-            self.reject(403, "You are not a member of this room", CloseCode.FORBIDDEN)
             return
         self.room_group_name = group_name
-        self.accept()
+        self.member_ok = True
+        self.member_checked = time.monotonic()
+        await self.accept()
 
-    def disconnect(self, close_code):
+    async def disconnect(self, close_code):
         try:
-            if self.room_group_name:
-                async_to_sync(self.channel_layer.group_discard)(
-                    self.room_group_name, self.channel_name
-                )
+            await self.wait_for_followup()
         finally:
-            leave_user_group(self)
+            try:
+                if self.room_group_name:
+                    await self.channel_layer.group_discard(
+                        self.room_group_name, self.channel_name
+                    )
+            finally:
+                await leave_user_group(self)
 
-    def receive(self, text_data=None, bytes_data=None):
+    async def wait_for_followup(self):
+        """Let the last message's inbox updates and notifications go out.
+        `asyncio.wait` neither cancels the follow-up if disconnect is
+        cancelled nor when the time is up, and the wait is bounded so the
+        group leave isn't held forever."""
+        task = self.followup
+        if task is None or task.done():
+            return
+        done, _ = await asyncio.wait({task}, timeout=FOLLOWUP_GRACE)
+        if not done:
+            logger.warning(
+                "Follow-up still running when leaving room %s for user %s",
+                self.room.id,
+                self.user.pk,
+            )
+
+    async def receive(self, text_data=None, bytes_data=None):
         if self.room_group_name is None:
             # Refused in connect() (unknown room or not a member) and closing:
             # ignore frames the client sent before it saw the close.
@@ -169,17 +258,149 @@ class ChatConsumer(WebsocketConsumer):
         try:
             payload = json.loads(text_data or "")
         except (TypeError, ValueError):
-            self.send_error("Invalid JSON")
+            await self.flush([("json", error_frame("Invalid JSON"))])
             return
         if not isinstance(payload, dict):
-            self.send_error("Expected a JSON object")
+            await self.flush([("json", error_frame("Expected a JSON object"))])
             return
+        if payload.get("type") == WSChatType.TYPING.value:
+            await self.receive_typing()
+            return
+        # One database call per frame: membership, rate limit and the handler.
+        await self.flush(await database_sync_to_async(self.handle_frame)(payload))
 
+    async def flush(self, items):
+        """Send what a sync call returned, in order. A failed send is logged
+        and skipped, and the "then" follow-ups are scheduled even if an
+        earlier send failed or this task is cancelled, so inbox counts and
+        notifications are not lost."""
+        pending = list(items)
+        try:
+            while pending:
+                kind, value = pending.pop(0)
+                if kind == "then":
+                    self.schedule_followup(value)
+                elif kind == "close":
+                    await self.close(code=value)
+                    return
+                else:
+                    try:
+                        await self.send_item(kind, value)
+                    except Exception as error:
+                        logger.warning(
+                            "Couldn't send %s in room %s (%s)",
+                            kind,
+                            self.room.id if self.room else None,
+                            type(error).__name__,
+                        )
+        except BaseException:
+            for kind, value in pending:
+                if kind == "then":
+                    self.schedule_followup(value)
+            raise
+
+    async def send_item(self, kind, value):
+        if kind == "json":
+            await self.send(text_data=json.dumps(value, default=str))
+        elif kind == "room":
+            await self.channel_layer.group_send(self.room_group_name, value)
+        elif kind == "inboxes":
+            await realtime.asend_to_inboxes(value, layer=self.channel_layer)
+
+    def schedule_followup(self, function):
+        task = asyncio.ensure_future(self.run_followup(function, self.followup))
+        task.add_done_callback(self.followup_done)
+        self.followup = task
+
+    def followup_done(self, task):
+        """Retrieve the result so nothing is ever "never retrieved"; log a
+        failure or cancellation (ids only)."""
+        if task.cancelled():
+            logger.warning(
+                "Follow-up cancelled in room %s for user %s",
+                self.room.id,
+                self.user.pk,
+            )
+            return
+        error = task.exception()
+        if error is not None:
+            logger.warning(
+                "Follow-up failed in room %s for user %s (%s)",
+                self.room.id,
+                self.user.pk,
+                type(error).__name__,
+            )
+
+    async def run_followup(self, function, previous):
+        """A "then" item: another sync call, after the earlier follow-ups. A
+        failure is logged and skipped: the room frames already went out and
+        the socket stays open."""
+        if previous is not None and not previous.done():
+            # wait(), not gather(): cancelling this task must not cancel the
+            # earlier one, and the earlier one's outcome doesn't matter here.
+            await asyncio.wait({previous})
+        try:
+            await self.flush(await database_sync_to_async(function)())
+        except Exception as error:
+            logger.warning(
+                "Couldn't finish sending in room %s for user %s (%s)",
+                self.room.id,
+                self.user.pk,
+                type(error).__name__,
+            )
+
+    async def receive_typing(self):
+        """A typing frame, without the shared database thread: membership is
+        remembered in memory (see `member_ok`) and only rechecked in the
+        database when TYPING_MEMBER_TTL has passed. The limit of one event a
+        second per socket is in memory too."""
+        now = time.monotonic()
+        if not self.member_ok:
+            await self.flush(
+                [
+                    (
+                        "json",
+                        error_frame("You're no longer in this chat", 403, "typing"),
+                    ),
+                    ("close", CloseCode.FORBIDDEN),
+                ]
+            )
+            return
+        if now - self.member_checked > TYPING_MEMBER_TTL:
+            if not await database_sync_to_async(self.is_member)():
+                self.member_ok = False
+                await self.receive_typing()
+                return
+            self.member_checked = time.monotonic()
+        if now - self.last_typing < 1.0:
+            return
+        self.last_typing = now
+        await self.flush([("room", self.typing_event())])
+
+    def typing_event(self):
+        return {
+            "type": WSChatType.CHAT_RESPONSE.value,
+            "data": {
+                "type": WSChatType.TYPING.value,
+                "user": self.user.username,
+                "name": display_name(self.user),
+            },
+        }
+
+    # Sync core
+
+    def is_member(self):
+        return self.room.members.filter(pk=self.user.pk).exists()
+
+    def handle_frame(self, payload):
+        """Check membership and the rate limit, then run the handler for
+        `payload` (a dict). Returns the outbox."""
+        self.out = []
         # Membership can change while the socket is open (removed, left, group
         # deleted); check it on every frame rather than trusting connect().
-        if not self.room.members.filter(pk=self.user.pk).exists():
+        if not self.is_member():
             self.reject_open(403, "You're no longer in this chat", CloseCode.FORBIDDEN)
-            return
+            return self.out
 
         handlers = {
             WSChatType.SAVE_MESSAGE.value: self.handle_save_message,
@@ -193,15 +414,16 @@ class ChatConsumer(WebsocketConsumer):
         handler = handlers.get(payload.get("type"))
         if handler is None:
             self.send_error("Invalid type")
-            return
+            return self.out
         self.current_frame = payload["type"]
         if payload["type"] in WRITE_FRAMES and not self.allow_write():
             self.current_frame = None
-            return
+            return self.out
         try:
             handler(payload)
         finally:
             self.current_frame = None
+        return self.out
 
     # Handlers
 
@@ -257,7 +479,7 @@ class ChatConsumer(WebsocketConsumer):
     def send_message_frame(
         self, frame_type, message, visible_to, reactions=None, mention_list=None
     ):
-        """Send `message` as a `frame_type` frame to the room sockets of the
+        """Queue `message` as a `frame_type` frame for the room sockets of the
         users in `visible_to`. For a reply, those who can also see the
         original get its quote; the rest get only {"id", "available": false}
         (one extra query). `reactions` and `mention_list` are the message's
@@ -282,21 +504,23 @@ class ChatConsumer(WebsocketConsumer):
         for reply_visible, pks in groups:
             if not pks:
                 continue
-            async_to_sync(self.channel_layer.group_send)(
-                self.room_group_name,
-                {
-                    "type": WSChatType.CHAT_RESPONSE.value,
-                    "data": {
-                        "type": frame_type,
-                        **message_data(
-                            message,
-                            reply_visible=reply_visible,
-                            reactions=reactions,
-                            mentions=mention_list,
-                        ),
+            self.out.append(
+                (
+                    "room",
+                    {
+                        "type": WSChatType.CHAT_RESPONSE.value,
+                        "data": {
+                            "type": frame_type,
+                            **message_data(
+                                message,
+                                reply_visible=reply_visible,
+                                reactions=reactions,
+                                mentions=mention_list,
+                            ),
+                        },
+                        "visible_to": pks,
                     },
-                    "visible_to": pks,
-                },
+                )
             )
         return sees_original
 
@@ -465,7 +689,6 @@ class ChatConsumer(WebsocketConsumer):
             logger.info("Reply target vanished in room %s", self.room.id)
             self.send_error(CANT_REPLY)
             return
-        presence.mark_read(self.user, self.room, message.created_at)
 
         mention_list = mentions_data(mentioned)
         sees_original = self.send_message_frame(
@@ -479,15 +702,66 @@ class ChatConsumer(WebsocketConsumer):
         reply_to_author = None
         if original is not None and original.user_id in sees_original:
             reply_to_author = original.user_id
-        self.notify_inboxes(message, members, mentioned, reply_to_author, mention_list)
-        notifications.notify_new_message(
-            self.room, message, memberships, mentioned, reply_to_author
+        # The room frames go out first; the rest is a second sync call.
+        self.out.append(
+            (
+                "then",
+                partial(
+                    self.finish_save,
+                    message,
+                    members,
+                    memberships,
+                    mentioned,
+                    reply_to_author,
+                    mention_list,
+                ),
+            )
         )
 
-    def notify_inboxes(
-        self, message, members, mentioned, reply_to_author, mention_list
+    def finish_save(
+        self, message, members, memberships, mentioned, reply_to_author, mention_list
     ):
-        """Tell every member's inbox socket about new activity in this room.
+        """The second sync call of a save, after the room frames went out:
+        mark the room read for the sender, work out the counts, and return
+        the inbox updates, then the notifications (so a socket gets them in
+        that order)."""
+        # A busy database (SQLite locked) shouldn't close the socket: the
+        # message is saved and shown; the next read frame or page load marks
+        # the room read anyway. Before the counts, which depend on it.
+        try:
+            presence.mark_read(self.user, self.room, message.created_at)
+        except OperationalError as error:
+            logger.warning(
+                "Couldn't mark room %s read for user %s (%s)",
+                self.room.id,
+                self.user.pk,
+                type(error).__name__,
+            )
+        # Members may have been removed since the save: send only to those
+        # still in the room (one query).
+        current = set(
+            Membership.objects.filter(room=self.room).values_list("user_id", flat=True)
+        )
+        members = [m for m in members if m.pk in current]
+        memberships = [m for m in memberships if m.user_id in current]
+        outbox = [
+            (
+                "inboxes",
+                self.inbox_events(
+                    message, members, mentioned, reply_to_author, mention_list
+                ),
+            )
+        ]
+        events = notifications.new_message_events(
+            self.room, message, memberships, mentioned, reply_to_author
+        )
+        if events:
+            outbox.append(("inboxes", events))
+        return outbox
+
+    def inbox_events(self, message, members, mentioned, reply_to_author, mention_list):
+        """The inbox event for every member's sockets about new activity in
+        this room, as (user pk, event) pairs.
         The room list never shows quotes, so `reply_to` is always null here
         (and the original's text can't reach anyone who can't see it).
 
@@ -496,7 +770,7 @@ class ChatConsumer(WebsocketConsumer):
         event, so their inbox sockets (often several tabs each) don't each
         query the database. The event also carries the room type, who was
         mentioned and whose message this replies to, if they can see it
-        (server-side only), for `for_you`. All the sends go out together."""
+        (server-side only), for `for_you`. The caller sends them all together."""
         group = self.room.type == Room.RoomTypes.GROUP
         counts = presence.room_counts_for_users(
             self.room.id, [member.pk for member in members], group
@@ -511,16 +785,10 @@ class ChatConsumer(WebsocketConsumer):
             "reply_to_author": reply_to_author,
             "data": data,
         }
-        send_to_inboxes(
-            [
-                (
-                    member.pk,
-                    {**event, "counts": counts.get(member.pk, (0, 0))},
-                )
-                for member in members
-            ],
-            layer=self.channel_layer,
-        )
+        return [
+            (member.pk, {**event, "counts": counts.get(member.pk, (0, 0))})
+            for member in members
+        ]
 
     def handle_read(self, payload):
         # A busy database (SQLite locked) shouldn't close the socket: the
@@ -541,17 +809,7 @@ class ChatConsumer(WebsocketConsumer):
         if now - self.last_typing < 1.0:
             return
         self.last_typing = now
-        async_to_sync(self.channel_layer.group_send)(
-            self.room_group_name,
-            {
-                "type": WSChatType.CHAT_RESPONSE.value,
-                "data": {
-                    "type": WSChatType.TYPING.value,
-                    "user": self.user.username,
-                    "name": display_name(self.user),
-                },
-            },
-        )
+        self.out.append(("room", self.typing_event()))
 
     def handle_react(self, payload):
         if reactions.rate_limited(self.user.pk):
@@ -637,12 +895,25 @@ class ChatConsumer(WebsocketConsumer):
                 )
         live_rooms.room_refresh(self.room.id, set(seen) | {self.user.pk})
 
-    # Channel layer events
+    # Helpers (sync core: they queue frames in the outbox)
 
-    def session_revoked(self, event):
-        self.close(code=CloseCode.SESSION_CHANGED)
+    def send_json(self, data):
+        self.out.append(("json", data))
 
-    def chat_response(self, event):
+    def send_error(self, message, code=400):
+        self.send_json(error_frame(message, code, self.current_frame))
+
+    def reject_open(self, code, message, close_code):
+        """Tell an open socket why, then close it."""
+        self.send_error(message, code=code)
+        self.out.append(("close", close_code))
+
+    # Channel layer events (async, no database: they only send)
+
+    async def session_revoked(self, event):
+        await self.close(code=CloseCode.SESSION_CHANGED)
+
+    async def chat_response(self, event):
         # Events about one message carry the pks of the people who may see it
         # (never sent on to the client); everything else goes to every socket.
         if self.room_group_name is None:
@@ -650,46 +921,36 @@ class ChatConsumer(WebsocketConsumer):
         visible_to = event.get("visible_to")
         if visible_to is not None and self.user.pk not in visible_to:
             return
-        self.send_json(event["data"])
+        await self.send(text_data=json.dumps(event["data"], default=str))
 
-    def membership_revoked(self, event):
+    async def membership_revoked(self, event):
         """Sent when someone is removed or leaves; only their sockets close."""
         if self.room_group_name is None:
             return  # already refused and closing
         if event["user_id"] == self.user.pk:
-            self.reject_open(403, "You're no longer in this chat", CloseCode.FORBIDDEN)
+            self.member_ok = False
+            await self.flush(
+                [
+                    ("json", error_frame("You're no longer in this chat", 403)),
+                    ("close", CloseCode.FORBIDDEN),
+                ]
+            )
 
-    def room_deleted(self, event):
+    async def room_deleted(self, event):
         if self.room_group_name is None:
             return  # already refused and closing
-        self.reject_open(404, "This chat was deleted", CloseCode.NOT_FOUND)
+        self.member_ok = False
+        await self.flush(
+            [
+                ("json", error_frame("This chat was deleted", 404)),
+                ("close", CloseCode.NOT_FOUND),
+            ]
+        )
 
-    # Helpers
-
-    def send_json(self, data):
-        self.send(text_data=json.dumps(data, default=str))
-
-    def send_error(self, message, code=400):
-        frame = {
-            "type": WSChatType.ERROR.value,
-            "code": code,
-            "message": message,
-            "ts": timezone.now().isoformat(),
-        }
-        if self.current_frame is not None:
-            frame["for"] = self.current_frame
-        self.send_json(frame)
-
-    def reject(self, code, message, close_code):
+    async def reject(self, code, message, close_code):
         """Accept briefly so the client receives the reason, then close."""
-        self.accept()
-        self.send_error(message, code=code)
-        self.close(code=close_code)
-
-    def reject_open(self, code, message, close_code):
-        """Tell an open socket why, then close it."""
-        self.send_error(message, code=code)
-        self.close(code=close_code)
+        await self.accept()
+        await self.flush([("json", error_frame(message, code)), ("close", close_code)])
 
     @staticmethod
     def get_room(room_id):
@@ -699,104 +960,125 @@ class ChatConsumer(WebsocketConsumer):
             return None
 
 
-class InboxConsumer(WebsocketConsumer):
+class InboxConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
     """One socket per signed-in page: presence for the people you share rooms
     with, and activity (new messages, unread counts) in all your rooms.
 
     Client frames: {"type": "ping"} every 30 seconds keeps you online and
     returns a fresh presence snapshot. See docs/websocket-protocol.md.
+
+    Async like ChatConsumer: the event handlers below only send; database
+    work is one `database_sync_to_async` call per connect, disconnect and ping.
     """
 
     group_name = None
 
-    def connect(self):
+    async def connect(self):
         self.user = self.scope.get("user")
         if self.user is None or not self.user.is_authenticated:
             # Accept first: a close before accept is an HTTP 403 to the
             # browser (a bare 1006), so the page couldn't tell it was signed
             # out and would retry forever.
-            self.accept()
-            self.close(code=CloseCode.UNAUTHENTICATED)
+            await self.accept()
+            await self.close(code=CloseCode.UNAUTHENTICATED)
             return
-        join_user_group(self)
+        await join_user_group(self)
         self.group_name = inbox_group(self.user.pk)
-        async_to_sync(self.channel_layer.group_add)(self.group_name, self.channel_name)
-        self.accept()
-        came_online = presence.open_connection(self.user, self.channel_name)
+        await self.channel_layer.group_add(self.group_name, self.channel_name)
+        await self.accept()
+        came_online, contacts, online = await database_sync_to_async(self.open)()
         if came_online:
-            self.broadcast_presence(True)
-        self.send_snapshot()
+            await self.broadcast_presence(contacts, True)
+        await self.send_snapshot(online)
 
-    def disconnect(self, close_code):
+    # Sync core
+
+    def open(self):
+        """Record the connection; returns (came online, contact pks, the
+        contacts' online usernames)."""
+        came_online = presence.open_connection(self.user, self.channel_name)
+        return (came_online, *self.contacts_and_online())
+
+    def close_and_list(self):
+        """Forget the connection; returns (went offline, contact pks)."""
+        went_offline = presence.close_connection(self.user, self.channel_name)
+        contacts = presence.contacts_of(self.user)
+        return went_offline, list(contacts.values_list("pk", flat=True))
+
+    def contacts_and_online(self):
+        contacts = presence.contacts_of(self.user)
+        return (
+            list(contacts.values_list("pk", flat=True)),
+            sorted(presence.online_usernames(contacts)),
+        )
+
+    def ping(self):
+        presence.touch_connection(self.channel_name)
+        return self.contacts_and_online()[1]
+
+    async def disconnect(self, close_code):
         try:
             if not self.group_name:
                 return
-            async_to_sync(self.channel_layer.group_discard)(
-                self.group_name, self.channel_name
-            )
-            if presence.close_connection(self.user, self.channel_name):
-                self.broadcast_presence(False)
+            await self.channel_layer.group_discard(self.group_name, self.channel_name)
+            went_offline, contacts = await database_sync_to_async(self.close_and_list)()
+            if went_offline:
+                await self.broadcast_presence(contacts, False)
         finally:
-            leave_user_group(self)
+            await leave_user_group(self)
 
-    def receive(self, text_data=None, bytes_data=None):
+    async def receive(self, text_data=None, bytes_data=None):
         try:
             payload = json.loads(text_data or "")
         except (TypeError, ValueError):
             return
         if isinstance(payload, dict) and payload.get("type") == "ping":
-            presence.touch_connection(self.channel_name)
-            self.send_snapshot()
+            await self.send_snapshot(await database_sync_to_async(self.ping)())
 
-    def broadcast_presence(self, online):
-        for contact in presence.contacts_of(self.user):
-            async_to_sync(self.channel_layer.group_send)(
-                inbox_group(contact.pk),
-                {
-                    "type": "inbox.presence",
-                    "user": self.user.username,
-                    "online": online,
-                },
-            )
-
-    def send_snapshot(self):
-        online = presence.online_usernames(presence.contacts_of(self.user))
-        self.send(
-            text_data=json.dumps(
-                {"type": "presence_snapshot", "online": sorted(online)}
-            )
+    async def broadcast_presence(self, contacts, online):
+        """Tell every contact's inbox sockets, all at once."""
+        event = {"type": "inbox.presence", "user": self.user.username, "online": online}
+        await realtime.asend_to_inboxes(
+            [(pk, event) for pk in contacts], layer=self.channel_layer
         )
 
-    # Channel layer events
+    async def send_snapshot(self, online):
+        await self.send(
+            text_data=json.dumps({"type": "presence_snapshot", "online": online})
+        )
 
-    def session_revoked(self, event):
-        self.close(code=CloseCode.SESSION_CHANGED)
+    # Channel layer events (async, no database: they only send)
 
-    def inbox_presence(self, event):
-        self.send(
+    async def session_revoked(self, event):
+        await self.close(code=CloseCode.SESSION_CHANGED)
+
+    async def inbox_presence(self, event):
+        await self.send(
             text_data=json.dumps(
                 {"type": "presence", "user": event["user"], "online": event["online"]}
             )
         )
 
-    def inbox_room(self, event):
+    async def inbox_room(self, event):
         """A room was added to or changed in this user's list."""
         frame = {"type": event["frame"], "room": event["room"]}
         if "added_by" in event:
             frame["added_by"] = event["added_by"]
-        self.send(text_data=json.dumps(frame))
+        await self.send(text_data=json.dumps(frame))
 
-    def inbox_room_removed(self, event):
-        self.send(text_data=json.dumps({"type": "room_removed", "room": event["room"]}))
+    async def inbox_room_removed(self, event):
+        await self.send(
+            text_data=json.dumps({"type": "room_removed", "room": event["room"]})
+        )
 
-    def inbox_notify(self, event):
+    async def inbox_notify(self, event):
         """A browser notification for this user (see chat/notifications.py);
         the page shows it only while hidden."""
-        self.send(text_data=json.dumps(event["data"]))
+        await self.send(text_data=json.dumps(event["data"]))
 
-    def inbox_rooms_muted(self, event):
+    async def inbox_rooms_muted(self, event):
         """This user muted or unmuted these rooms (in any tab)."""
-        self.send(
+        await self.send(
             text_data=json.dumps(
                 {
                     "type": "rooms_muted",
@@ -806,32 +1088,27 @@ class InboxConsumer(WebsocketConsumer):
             )
         )
 
-    def inbox_room_read(self, event):
+    async def inbox_room_read(self, event):
         """This user read the room in another tab or device: clear its
         badge here too."""
         frame = {"type": "room_read", "room": event["room"]}
         if event.get("read_at"):
             frame["read_at"] = event["read_at"]
-        self.send(text_data=json.dumps(frame))
+        await self.send(text_data=json.dumps(frame))
 
-    def inbox_room_refresh(self, event):
+    async def inbox_room_refresh(self, event):
         """A message in the room was edited or deleted: refetch its row."""
         frame = {"type": "room_refresh", "room": event["room"]}
         if event.get("deleted"):
             frame["deleted"] = event["deleted"]
-        self.send(text_data=json.dumps(frame))
+        await self.send(text_data=json.dumps(frame))
 
-    def inbox_message(self, event):
+    async def inbox_message(self, event):
         """New message in one of this user's rooms: their capped counts for
-        it (worked out by the sender, see notify_inboxes; counted here only
-        for an event without them) and whether it's for them."""
-        if "counts" in event:
-            unread, mention_count = event["counts"]
-        else:
-            unread, mention_count = presence.room_counts(
-                self.user, uuid.UUID(event["room"]), bool(event.get("group"))
-            )
-        self.send(
+        it (worked out by the sender, see ChatConsumer.inbox_events, which
+        always includes them, so no query here) and whether it's for them."""
+        unread, mention_count = event.get("counts", (0, 0))
+        await self.send(
             text_data=json.dumps(
                 {
                     "type": "room_activity",

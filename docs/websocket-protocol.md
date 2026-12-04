@@ -216,6 +216,9 @@ Sending a message also marks the room read.
 
 Tells others you are typing. The page sends it at most every 2.5 seconds
 while you type; the server forwards at most one per second per socket.
+Membership for typing is checked from memory and re-checked against the
+database every 5 seconds at most; a removed member's socket is also closed by
+the revoke event at once.
 
 ### `react`
 
@@ -328,6 +331,12 @@ Group changes (`chat/groups.py`) send their room events only after the
 database change commits, in the order they were queued, and never if it rolls
 back. Removing someone sends the group event, then closes their sockets, then
 sends `room_updated`. A failed send is logged and skipped.
+
+Ordering: a socket receives frames in the order the server sent them. A
+`save_message` sends the room frames first, then the inbox `room_activity`
+events (with the counts), then any `notify` frame, so a room socket's
+`save_message` never waits for the counts. Frames to different sockets have no
+order between them.
 
 ### `save_message` (to members, see above)
 

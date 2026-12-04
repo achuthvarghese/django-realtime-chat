@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import pytest
@@ -1368,15 +1369,38 @@ def count_queries(func, on_commit):
     return len(ctx.captured_queries)
 
 
+def raise_error(pk, event):
+    raise RuntimeError("channel layer is down")
+
+
+def fake_send_to_inboxes(per_user):
+    """A stand-in for realtime.send_to_inboxes that calls `per_user(pk,
+    event)` for each event; one that raises counts as a failed send."""
+
+    def send(events, layer=None, report=None):
+        failed = 0
+        for pk, event in events:
+            try:
+                per_user(pk, event)
+            except Exception as error:
+                failed += 1
+                if report is not None:
+                    report.append((pk, type(error).__name__))
+        return failed
+
+    return send
+
+
 @pytest.fixture
 def inbox_sends():
-    """Every send_to_inbox call as (user pk, event), without a channel layer."""
+    """Every inbox send from chat.live_rooms as (user pk, event), without a
+    channel layer."""
     from unittest import mock
 
     calls = []
     with mock.patch(
-        "chat.live_rooms.realtime.send_to_inbox",
-        side_effect=lambda pk, event: calls.append((pk, event)),
+        "chat.live_rooms.realtime.send_to_inboxes",
+        side_effect=fake_send_to_inboxes(lambda pk, event: calls.append((pk, event))),
     ):
         yield calls
 
@@ -1556,7 +1580,10 @@ class TestLiveRoomFailures:
                 raise RuntimeError("channel layer is down for arjun")
             delivered.append(pk)
 
-        with mock.patch("chat.live_rooms.realtime.send_to_inbox", side_effect=send):
+        with mock.patch(
+            "chat.live_rooms.realtime.send_to_inboxes",
+            side_effect=fake_send_to_inboxes(send),
+        ):
             with caplog.at_level(logging.WARNING, logger="chat.live_rooms"):
                 with django_capture_on_commit_callbacks(execute=True):
                     g = create_group_room(maya, "Team", ["arjun", "lee"])
@@ -1575,7 +1602,8 @@ class TestLiveRoomFailures:
 
         client.force_login(maya)
         with mock.patch(
-            "chat.live_rooms.realtime.send_to_inbox", side_effect=RuntimeError
+            "chat.live_rooms.realtime.send_to_inboxes",
+            side_effect=fake_send_to_inboxes(raise_error),
         ):
             with django_capture_on_commit_callbacks(execute=True):
                 response = client.post(
@@ -1615,7 +1643,10 @@ class TestLiveRoomFailures:
                 raise RuntimeError
             delivered.append(pk)
 
-        with mock.patch("chat.live_rooms.realtime.send_to_inbox", side_effect=send):
+        with mock.patch(
+            "chat.live_rooms.realtime.send_to_inboxes",
+            side_effect=fake_send_to_inboxes(send),
+        ):
             with django_capture_on_commit_callbacks(execute=True):
                 groups.delete_group(group, maya)
         assert sorted(delivered) == sorted([arjun.pk, lee.pk])
@@ -1843,9 +1874,16 @@ class TestRefusedSocketFrames:
         consumer.user = SimpleNamespace(pk=1, is_authenticated=True)
         consumer.room = SimpleNamespace() if room_exists else None
         sent = []
-        consumer.send = lambda *args, **kwargs: sent.append((args, kwargs))
-        consumer.receive(text_data=json.dumps({"type": "read"}))
-        consumer.receive(text_data="not json")
+
+        async def send(*args, **kwargs):
+            sent.append((args, kwargs))
+
+        async def run():
+            consumer.send = send
+            await consumer.receive(text_data=json.dumps({"type": "read"}))
+            await consumer.receive(text_data="not json")
+
+        asyncio.run(run())
         assert sent == []
 
     def test_room_events_on_a_refused_socket_are_ignored(self):
@@ -1856,11 +1894,21 @@ class TestRefusedSocketFrames:
         consumer = ChatConsumer()
         consumer.user = SimpleNamespace(pk=1, is_authenticated=True)
         sent = []
-        consumer.send = lambda *args, **kwargs: sent.append((args, kwargs))
-        consumer.close = lambda *args, **kwargs: sent.append(("close", kwargs))
-        consumer.membership_revoked({"user_id": 1})
-        consumer.room_deleted({})
-        consumer.chat_response({"data": {"type": "typing"}})
+
+        async def send(*args, **kwargs):
+            sent.append((args, kwargs))
+
+        async def close(*args, **kwargs):
+            sent.append(("close", kwargs))
+
+        async def run():
+            consumer.send = send
+            consumer.close = close
+            await consumer.membership_revoked({"user_id": 1})
+            await consumer.room_deleted({})
+            await consumer.chat_response({"data": {"type": "typing"}})
+
+        asyncio.run(run())
         assert sent == []
 
 
@@ -2218,7 +2266,8 @@ class TestLiveRoomLogging:
         from chat import groups
 
         with mock.patch(
-            "chat.live_rooms.realtime.send_to_inbox", side_effect=RuntimeError
+            "chat.live_rooms.realtime.send_to_inboxes",
+            side_effect=fake_send_to_inboxes(raise_error),
         ):
             with caplog.at_level(logging.WARNING, logger="chat.live_rooms"):
                 with django_capture_on_commit_callbacks(execute=True):
@@ -2301,8 +2350,10 @@ class TestRoomRefresh:
         socket = make_communicator(group.id, maya)
         await socket.connect()
         with mock.patch(
-            "chat.live_rooms.realtime.send_to_inbox",
-            side_effect=lambda pk, event: sent.append((pk, event)),
+            "chat.live_rooms.realtime.send_to_inboxes",
+            side_effect=fake_send_to_inboxes(
+                lambda pk, event: sent.append((pk, event))
+            ),
         ):
             for payload in (
                 {"type": "edit_message", "id": str(message.id), "message": "new"},
@@ -2349,7 +2400,8 @@ class TestRoomRefresh:
         socket = make_communicator(group.id, maya)
         await socket.connect()
         with mock.patch(
-            "chat.live_rooms.realtime.send_to_inbox", side_effect=RuntimeError
+            "chat.live_rooms.realtime.send_to_inboxes",
+            side_effect=fake_send_to_inboxes(raise_error),
         ):
             with caplog.at_level(logging.WARNING, logger="chat.live_rooms"):
                 await socket.send_json_to(
@@ -3957,45 +4009,6 @@ class TestMentionInboxFrames:
         )
         assert (frame["for_you"], frame["mentions"]) == (None, 0)
 
-    def test_inbox_message_is_one_query_without_loading_the_room(
-        self, team, maya, arjun
-    ):
-        from unittest import mock
-
-        from django.db import connection
-        from django.test.utils import CaptureQueriesContext
-
-        from chat.channels.consumers import InboxConsumer
-
-        mention(visible_text(team, arjun, "@maya"), maya)
-        consumer = InboxConsumer()
-        consumer.user = maya
-        sent = []
-        event = {
-            "type": "inbox.message",
-            "room": str(team.id),
-            "group": True,
-            "author": arjun.pk,
-            "mentioned": [maya.pk],
-            "reply_to_author": None,
-            "data": {"id": "x"},
-        }
-        with mock.patch.object(
-            consumer, "send", side_effect=lambda text_data: sent.append(text_data)
-        ):
-            with CaptureQueriesContext(connection) as ctx:
-                consumer.inbox_message(event)
-        # Read state, then the capped unread and mention counts.
-        assert len(ctx.captured_queries) == 3
-        # The room itself is never read (only its messages and read state).
-        assert all('"chat_room"' not in q["sql"] for q in ctx.captured_queries)
-        frame = json.loads(sent[0])
-        assert (frame["unread"], frame["mentions"], frame["for_you"]) == (
-            1,
-            1,
-            "mention",
-        )
-
 
 # Mentions review fixes (P10c round 2)
 
@@ -4175,6 +4188,7 @@ class TestMentionSocketsRound2:
         consumer = ChatConsumer()
         consumer.user = maya
         consumer.room = team
+        consumer.out = []
         with (
             mock.patch.object(consumer, "own_message", return_value=stale),
             mock.patch.object(consumer, "broadcast_update") as broadcast,

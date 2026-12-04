@@ -10,12 +10,32 @@ and skipped so it can't break the request.
 
 import asyncio
 import logging
+import weakref
 
 from asgiref.sync import async_to_sync
 from channels.layers import get_channel_layer
 from django.db import transaction
 
 logger = logging.getLogger(__name__)
+
+# At most this many inbox group sends are in flight at once, so a burst (a
+# mass disconnect fanning presence out) stays inside the channels_redis
+# connection pool instead of failing with "Too many connections".
+INBOX_SEND_CONCURRENCY = 20
+
+# One gate per event loop, shared by every asend_to_inboxes call in the
+# process, so a burst of calls (e.g. many sockets closing at once) stays
+# within the channel layer's connection pool. Keyed by loop because an
+# asyncio.Semaphore is bound to the loop it is first used on.
+_inbox_gates = weakref.WeakKeyDictionary()
+
+
+def _inbox_gate():
+    loop = asyncio.get_running_loop()
+    gate = _inbox_gates.get(loop)
+    if gate is None:
+        gate = _inbox_gates[loop] = asyncio.Semaphore(INBOX_SEND_CONCURRENCY)
+    return gate
 
 
 def room_group(room_id):
@@ -46,26 +66,40 @@ def send_to_inbox(user_pk, event):
         async_to_sync(layer.group_send)(inbox_group(user_pk), event)
 
 
-def send_to_inboxes(events, layer=None):
+async def asend_to_room(room_id, event, layer=None):
+    """Async send_to_room, for consumers and other code on the event loop."""
+    layer = layer or get_channel_layer()
+    if layer is not None:
+        await layer.group_send(room_group(room_id), event)
+
+
+async def asend_to_inboxes(events, layer=None, report=None):
     """Send each (user pk, event) to that user's inbox sockets, all at once:
-    one hop into the event loop and the group sends run together, instead
-    of one blocking round trip per user. The sends run concurrently, so
-    pass at most one event per user when order matters. A failed send is
-    logged and skipped; returns how many failed."""
+    the group sends run together, instead of one round trip per user. The
+    sends run concurrently (at most INBOX_SEND_CONCURRENCY at a time across the process), so pass at most one event per user when order
+    matters. A failed send is skipped; returns how many failed. Each is
+    logged (user pk and error type), unless `report` is a list: then
+    (user pk, error type) pairs are appended to it and the caller logs."""
     layer = layer or get_channel_layer()
     if layer is None or not events:
         return 0
+    gate = _inbox_gate()
 
-    async def send_all():
-        return await asyncio.gather(
-            *(layer.group_send(inbox_group(pk), event) for pk, event in events),
-            return_exceptions=True,
-        )
+    async def send_one(pk, event):
+        async with gate:
+            await layer.group_send(inbox_group(pk), event)
 
+    results = await asyncio.gather(
+        *(send_one(pk, event) for pk, event in events),
+        return_exceptions=True,
+    )
     failed = 0
-    for (pk, event), result in zip(events, async_to_sync(send_all)()):
+    for (pk, event), result in zip(events, results):
         if isinstance(result, BaseException):
             failed += 1
+            if report is not None:
+                report.append((pk, type(result).__name__))
+                continue
             logger.warning(
                 "Couldn't send %s to user %s (%s)",
                 event.get("type"),
@@ -73,6 +107,16 @@ def send_to_inboxes(events, layer=None):
                 type(result).__name__,
             )
     return failed
+
+
+def send_to_inboxes(events, layer=None, report=None):
+    """Sync version of asend_to_inboxes, for services and views: one hop
+    into the event loop for all of the sends. Never call it from the event
+    loop thread (use asend_to_inboxes there)."""
+    layer = layer or get_channel_layer()
+    if layer is None or not events:
+        return 0
+    return async_to_sync(asend_to_inboxes)(events, layer=layer, report=report)
 
 
 def frame_event(data, visible_to=None):

@@ -246,12 +246,11 @@ def _modes(user_pks, sender_pk):
     return modes
 
 
-def send(notifications, sender_pk):
-    """Send each (user pk, payload) from `sender_pk` to that user's inbox
-    sockets, within their rate limits. Each frame gets a fresh `nid` (the
-    tabs use it to agree which one shows it) and `silent`. The rate limits
-    are checked in one batch and the frames go out together; a failed send
-    is logged and skipped."""
+def events_for(notifications, sender_pk):
+    """The inbox events to send for each (user pk, payload) from `sender_pk`,
+    within their rate limits. Each frame gets a fresh `nid` (the tabs use it
+    to agree which one shows it) and `silent`. The rate limits are checked
+    in one batch."""
     notifications = list(notifications)
     modes = _modes([pk for pk, _payload in notifications], sender_pk)
     events = []
@@ -260,7 +259,29 @@ def send(notifications, sender_pk):
             continue
         payload = {**payload, "nid": uuid.uuid4().hex, "silent": mode == "silent"}
         events.append((user_pk, {"type": "inbox.notify", "data": payload}))
-    realtime.send_to_inboxes(events)
+    return events
+
+
+def send(notifications, sender_pk):
+    """Send each (user pk, payload) from `sender_pk` to that user's inbox
+    sockets (see events_for); the frames go out together and a failed send
+    is logged and skipped."""
+    realtime.send_to_inboxes(events_for(notifications, sender_pk))
+
+
+def new_message_events(room, message, memberships, mentioned, reply_to_author):
+    """The notification events for a new message (see events_for), for the
+    caller to send; [] if building them fails (logged)."""
+    try:
+        return events_for(
+            for_new_message(room, message, memberships, mentioned, reply_to_author),
+            message.user_id,
+        )
+    except Exception:
+        logger.warning(
+            "Couldn't build message notifications for room %s", room.id, exc_info=True
+        )
+        return []
 
 
 def _safely(build, sender_pk, what, room_id):
@@ -270,21 +291,6 @@ def _safely(build, sender_pk, what, room_id):
         logger.warning(
             "Couldn't build %s notifications for room %s", what, room_id, exc_info=True
         )
-
-
-def notify_new_message(room, message, memberships, mentioned, reply_to_author):
-    """Queue notifications for a new message, sent once the current
-    transaction commits (at once outside one)."""
-    transaction.on_commit(
-        lambda: _safely(
-            lambda: for_new_message(
-                room, message, memberships, mentioned, reply_to_author
-            ),
-            message.user_id,
-            "message",
-            room.id,
-        )
-    )
 
 
 def _reaction(message, reactor, emoji, room=None, audience=None):

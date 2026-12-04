@@ -234,13 +234,21 @@ REDIS_URL = os.environ.get("REDIS_URL")
 # blocking pop channels_redis waits on, so idle sockets got TimeoutErrors.
 # Keep the socket timeout above that wait.
 REDIS_SOCKET_TIMEOUT = 10
+# redis-py's pool raises "Too many connections" past 100 by default. Async
+# consumers run their channel-layer calls concurrently, so a burst (e.g. many
+# tabs closing at once) needs more; Redis itself allows 10,000 clients.
+REDIS_MAX_CONNECTIONS = 1000
 if REDIS_URL:
     CHANNEL_LAYERS = {
         "default": {
             "BACKEND": "channels_redis.core.RedisChannelLayer",
             "CONFIG": {
                 "hosts": [
-                    {"address": REDIS_URL, "socket_timeout": REDIS_SOCKET_TIMEOUT}
+                    {
+                        "address": REDIS_URL,
+                        "socket_timeout": REDIS_SOCKET_TIMEOUT,
+                        "max_connections": REDIS_MAX_CONNECTIONS,
+                    }
                 ]
             },
         },

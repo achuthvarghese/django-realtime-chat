@@ -32,24 +32,22 @@ logger = logging.getLogger(__name__)
 
 
 def _send_all(frame_type, room_id, events):
-    """Send each (user pk, event); log one warning if any fail."""
-    failed = []
-    error_name = None
-    for user_pk, event in events:
-        try:
-            realtime.send_to_inbox(user_pk, event)
-        except Exception as error:
-            failed.append(user_pk)
-            error_name = type(error).__name__
-    if failed:
+    """Send each (user pk, event), all at once; log one warning if any fail."""
+    report = []
+    try:
+        realtime.send_to_inboxes(events, report=report)
+    except Exception as error:
+        # The whole batch failed (no channel layer, event loop trouble).
+        report = [(pk, type(error).__name__) for pk, _event in events]
+    if report:
         logger.warning(
             "Couldn't send %s for room %s to %d of %d users %s (%s)",
             frame_type,
             room_id,
-            len(failed),
+            len(report),
             len(events),
-            failed,
-            error_name,
+            [pk for pk, _name in report],
+            report[-1][1],
         )
 
 

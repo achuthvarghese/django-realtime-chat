@@ -105,11 +105,22 @@ def mark_read(user, room, when=None, notify=False):
         .first()
     )
     if before is None:
-        ReadState.objects.update_or_create(
+        _, created = ReadState.objects.get_or_create(
             user=user, room=room, defaults={"last_read_at": when}
         )
+        if not created:
+            # Another writer made the row first: same monotonic rule.
+            ReadState.objects.filter(
+                user=user, room=room, last_read_at__lt=when
+            ).update(last_read_at=when)
     else:
-        ReadState.objects.filter(user=user, room=room).update(last_read_at=when)
+        # Monotonic: a late writer with an older `when` never moves the
+        # marker back.
+        ReadState.objects.filter(user=user, room=room, last_read_at__lt=when).update(
+            last_read_at=when
+        )
+        if before >= when:
+            return
     if not notify:
         return
     newly_read = _unread_messages(user).filter(room=room, created_at__lte=when)
