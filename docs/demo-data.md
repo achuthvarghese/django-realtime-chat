@@ -43,8 +43,8 @@ volume, and the next `up` seeds a fresh copy.
 | `anika` | Anika Shah | Plum + Rose, light, comfortable | Comfortable density; the edited message is hers |
 | `lee` | Lee Chen | Midnight + Saffron, system | Theme following the operating system; **Show message text** is off in Settings → Notifications; **authenticator app is on**, so sign-in asks for a code (see below) |
 | `sofia` | Sofia Martins | Moss + Tangerine, dark, comfortable | Ops and Book club member; direct chat with Priya |
-| `omar` | Omar Haddad | Paper + Red, light | The light Paper palette |
-| `priya` | Priya Nair | Default | Has cleared older Book club history, so she sees only the recent messages; Book club shows 2 unread and an "@" for the mention she can see |
+| `omar` | Omar Haddad | Paper + Red, light | The light Paper palette; **read receipts are off** in Settings → Privacy, so he sees none and is never counted in anyone's "Seen by" |
+| `priya` | Priya Nair | Default | **Show when I'm online is off** in Settings → Privacy: she always appears offline and sees nobody online. Has cleared older Book club history, so she sees only the recent messages; Book club shows 2 unread and an "@" for the mention she can see |
 | `sam` | Sam Taylor | Default | **No chats yet**: empty states and starting a first chat with New chat |
 | `noah` | Noah Kim | n/a | **Inactive account**: sign-in is refused and he never appears in people search |
 
@@ -161,6 +161,10 @@ with `python manage.py createsuperuser` if you need `/admin/`.
 | `maya` | Ops muted (10 hours ago) | A muted group: 6 unread kept but hidden, the "@" still shows and counts towards the title |
 | `arjun` | Arjun ↔ Lee muted (a day ago) | A muted direct chat, which never notifies |
 | `lee` | `notify_show_text` off | Generic notification bodies |
+| `omar` | `read_receipts` off | Reciprocal: no receipts shown to him or about him; Ops never shows "Seen by everyone" |
+| `priya` | `show_online` off | Appears offline to everyone and sees no one online |
+
+Read state is seeded so receipts show: as `maya`, Design team shows "Seen by everyone" under her newest message (Arjun, Anika and Lee have read it), and her chat with Arjun shows "Seen". Send a message as `maya` and read it as `arjun` in a second window to watch it update live.
 
 ### Seeded replies
 

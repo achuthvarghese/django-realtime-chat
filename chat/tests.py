@@ -2797,6 +2797,9 @@ class TestReplySockets:
         data = json.loads(frame["text"])
         assert data["message"] == "ok"
         assert data["reply_to"] == {"id": str(original.id), "available": False}
+        # Replying marks arjun's room read: maya's message is seen by him.
+        seen = await sockets[0].receive_json_from()
+        assert (seen["type"], seen["user"]) == ("seen", "arjun")
         for socket in sockets:
             assert await socket.receive_nothing(timeout=0.1)
         await self.close(*sockets)

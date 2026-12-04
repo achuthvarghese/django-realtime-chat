@@ -274,12 +274,19 @@ Rows older than an hour are removed when anyone connects.
 | `notify_replies` | Notify for replies to your messages in groups | `True` |
 | `notify_reactions` | Notify for reactions to your messages | `True` |
 | `notify_show_text` | Put the message text in notifications; off sends a fixed phrase instead | `True` |
+| `read_receipts` | Share read receipts (and see other people's); reciprocal | `True` |
+| `show_online` | Show when I'm online (and see who else is); reciprocal | `True` |
 | `updated_at` | Set on save | |
 
 `Preference.NOTIFY_FIELDS` lists the five `notify_*` fields. They follow the
 account; whether notifications are on at all is a per-device choice kept in
 the browser. Migration `account/0003_notification_preferences` adds them
 (SQLite rebuilds the small preference table).
+
+`Preference.PRIVACY_FIELDS` lists the two privacy switches. Migration
+`account/0006_privacy_preferences` adds them (both default to on, so
+existing users are unchanged). Query helpers live in `account/privacy.py`;
+a user with no row has both on.
 
 A row is created the first time a user saves an appearance or notification
 choice (or picks a palette during signup). Saves write only the fields that

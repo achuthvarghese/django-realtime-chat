@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import (
     Count,
     Exists,
@@ -24,7 +25,8 @@ from django.db.models import (
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
-from chat import realtime
+from account.privacy import shows_online, shows_online_q
+from chat import realtime, receipts
 from chat.models import Connection, Mention, Message, ReadState, Room
 
 User = get_user_model()
@@ -48,11 +50,43 @@ def contacts_of(user):
 
 
 def online_usernames(users):
+    """Usernames among `users` who are online and show it (see
+    account/privacy.py). Callers show nobody to a viewer who hides their
+    own status."""
     return set(
         Connection.objects.filter(user__in=users, last_seen__gte=fresh_since())
+        .filter(shows_online_q("user__"))
         .values_list("user__username", flat=True)
         .distinct()
     )
+
+
+def visibility_changed(user):
+    """`user` turned "show when I'm online" on or off: while they're
+    connected, their contacts who show online get presence for them, and
+    their own inbox sockets get a fresh snapshot (empty while hidden).
+    Sent after commit; a failure is logged and skipped."""
+
+    def send():
+        try:
+            if not is_online(user):
+                return
+            shows = shows_online(user)
+            contacts = contacts_of(user)
+            viewers = list(
+                contacts.filter(shows_online_q()).values_list("pk", flat=True)
+            )
+            event = {"type": "inbox.presence", "user": user.username, "online": shows}
+            events = [(pk, event) for pk in viewers]
+            snapshot = sorted(online_usernames(contacts)) if shows else []
+            events.append((user.pk, {"type": "inbox.snapshot", "online": snapshot}))
+            realtime.send_to_inboxes(events)
+        except Exception as error:
+            logger.warning(
+                "Couldn't send presence for user %s (%s)", user.pk, type(error).__name__
+            )
+
+    transaction.on_commit(send)
 
 
 def open_connection(user, channel_name):
@@ -121,6 +155,10 @@ def mark_read(user, room, when=None, notify=False):
         )
         if before >= when:
             return
+    # Authors of the messages just read learn about it (after the
+    # monotonic check above: a late writer with an older time reads nothing
+    # new). Nothing is sent if the reader or the author hides receipts.
+    receipts.notify_seen(user, room, before, when)
     if not notify:
         return
     newly_read = _unread_messages(user).filter(room=room, created_at__lte=when)

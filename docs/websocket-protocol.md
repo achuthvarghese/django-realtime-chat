@@ -3,7 +3,7 @@
 The chat page opens two sockets:
 
 - a **room socket** for the room you have open (messages, edits, typing,
-  read receipts), and
+  and `seen` read receipts for your own messages), and
 - an **inbox socket** for everything else (presence of people you share rooms
   with, new messages and unread counts in your other rooms, mutes, and
   browser notifications).
@@ -332,6 +332,7 @@ to the client.
 | `typing` | Every socket in the room |
 | `clear_room` | Every socket the requesting user has in the room (all their tabs); nobody else |
 | `messages_deleted` | Each person who could see one of the deleted messages, with only the ids they could see |
+| `seen` | The sockets of the one author whose message was read; nobody else |
 | `error` | The requesting socket only |
 
 Group changes (`chat/groups.py`) send their room events only after the
@@ -530,6 +531,37 @@ joined later or cleared the message doesn't learn of it. A frame holds up to
 get a [`room_refresh`](#inbox-socket) for the room, since the preview may have
 changed.
 
+### `seen` (to the author's sockets only)
+
+Sent when a member reads the room (a `read` frame, opening the room, or
+sending) and that moves their read marker past the author's newest
+undeleted conversation message. One frame per author, to that author's
+sockets only (`visible_to`), after commit.
+
+```json
+{"type": "seen", "user": "arjun", "name": "Arjun Rao", "read_at": "2026-01-01T10:00:00+00:00", "message": "<uuid of the author's newest message>", "everyone": false}
+```
+
+- Nothing is sent when the reader hides read receipts, when the author hides
+  theirs, when the reader can't see the message (joined after it, or
+  cleared it), or when the author's newest message is newer than the read
+  marker.
+- `everyone` is true only when every eligible member has read the message
+  and none of them hides receipts. Eligible means a current member who can
+  see the message (`visible_for`) and isn't the author, so someone who
+  joined later can't influence it. It is never "N of M", which would reveal
+  who hides receipts.
+- There is no live retraction: turning receipts off later changes the next
+  page load, endpoint answer or frame, not what a client already shows.
+- Receipts follow a person's reciprocal setting: someone who hides theirs
+  gets no `seen` frames and appears in nobody's receipt.
+- After the author's newest message is deleted, or after a reconnect, the
+  page fetches `GET /chat/rooms/<uuid>/receipt/` (see
+  [screens.md](./screens.md)): `{"receipt": null}` or `{"receipt":
+  {"message", "seen_by": [{"username", "name", "read_at"}], "everyone"}}`,
+  for the viewer's newest undeleted conversation message. Members only
+  (404 otherwise, like `summary`); `null` when the viewer hides receipts.
+
 ### `error` (to the requesting socket only)
 
 ```json
@@ -580,6 +612,14 @@ a room with who are online now.
 ```json
 {"type": "presence_snapshot", "online": ["arjun", "anika"]}
 ```
+
+Hiding online status is reciprocal: people who hide theirs never appear in
+anyone's snapshot or `presence` frames, no `presence` frame is sent about
+them, and a viewer who hides theirs gets an empty snapshot and no `presence`
+frames. When someone turns the setting on or off while connected, their
+contacts who show online get a `presence` frame for them, and their own inbox
+sockets get an `inbox.snapshot` event that arrives as a fresh
+`presence_snapshot` (empty while hidden), so every tab updates at once.
 
 **`presence`**, when someone you share a room with comes online (their first
 connection) or goes offline (their last connection closes).

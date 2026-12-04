@@ -213,6 +213,10 @@ READ = {
     "arjun": {"design": 0, "maya-arjun": 0, "arjun-lee": 0},
     "anika": {"design": 0, "books": 0, "maya-anika": 0},
     "lee": {"design": 0, "ops": 0},
+    # Sofia and Omar have read Ops (for receipts). Omar hides receipts, so
+    # he is never counted; Sofia shows up as "Seen by 1" under others' lines.
+    "sofia": {"ops": 0, "books": 0},
+    "omar": {"ops": 0},
 }
 
 # Clear history: (username, room) hides messages older than the given minutes.
@@ -226,3 +230,7 @@ MUTED = [("maya", "ops", 600), ("arjun", "arjun-lee", 1440)]
 
 # Notification settings other than the defaults (every event on, with text).
 NOTIFY = {"lee": {"notify_show_text": False}}
+
+# Privacy settings other than the defaults (both on): `omar` hides read
+# receipts, `priya` hides her online status. Both are reciprocal.
+PRIVACY = {"omar": {"read_receipts": False}, "priya": {"show_online": False}}

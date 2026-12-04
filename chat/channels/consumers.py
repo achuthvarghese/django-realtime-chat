@@ -12,6 +12,7 @@ from channels.generic.websocket import AsyncWebsocketConsumer
 from django.db import IntegrityError, OperationalError, transaction
 from django.utils import timezone
 
+from account.privacy import shows_online, shows_online_q
 from chat import (
     live_rooms,
     mentions,
@@ -995,28 +996,42 @@ class InboxConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
         await self.channel_layer.group_add(self.group_name, self.channel_name)
         await self.accept()
         came_online, contacts, online = await database_sync_to_async(self.open)()
-        if came_online:
+        if came_online and contacts is not None:
             await self.broadcast_presence(contacts, True)
         await self.send_snapshot(online)
 
     # Sync core
 
     def open(self):
-        """Record the connection; returns (came online, contact pks, the
-        contacts' online usernames)."""
+        """Record the connection; returns (came online, the pks to tell,
+        the contacts' online usernames). The pks are None for someone who
+        hides their online status (nobody is told)."""
         came_online = presence.open_connection(self.user, self.channel_name)
-        return (came_online, *self.contacts_and_online())
+        contacts, online = self.contacts_and_online()
+        return came_online, contacts, online
 
     def close_and_list(self):
-        """Forget the connection; returns (went offline, contact pks)."""
+        """Forget the connection; returns (went offline, the pks to tell,
+        None if nobody is)."""
         went_offline = presence.close_connection(self.user, self.channel_name)
-        contacts = presence.contacts_of(self.user)
-        return went_offline, list(contacts.values_list("pk", flat=True))
+        if not shows_online(self.user):
+            return went_offline, None
+        return went_offline, self.viewer_pks(presence.contacts_of(self.user))
+
+    @staticmethod
+    def viewer_pks(contacts):
+        """The contacts who show their own online status: the others see
+        nobody online, so they get no presence either."""
+        return list(contacts.filter(shows_online_q()).values_list("pk", flat=True))
 
     def contacts_and_online(self):
+        """(the pks to tell about this user, the contacts online now).
+        Someone who hides their status tells nobody and sees nobody."""
+        if not shows_online(self.user):
+            return None, []
         contacts = presence.contacts_of(self.user)
         return (
-            list(contacts.values_list("pk", flat=True)),
+            self.viewer_pks(contacts),
             sorted(presence.online_usernames(contacts)),
         )
 
@@ -1030,7 +1045,7 @@ class InboxConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
                 return
             await self.channel_layer.group_discard(self.group_name, self.channel_name)
             went_offline, contacts = await database_sync_to_async(self.close_and_list)()
-            if went_offline:
+            if went_offline and contacts is not None:
                 await self.broadcast_presence(contacts, False)
         finally:
             await leave_user_group(self)
@@ -1059,6 +1074,10 @@ class InboxConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
 
     async def session_revoked(self, event):
         await self.close(code=CloseCode.SESSION_CHANGED)
+
+    async def inbox_snapshot(self, event):
+        """This user changed "show when I'm online": a fresh snapshot."""
+        await self.send_snapshot(event["online"])
 
     async def inbox_presence(self, event):
         await self.send(

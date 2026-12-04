@@ -6,7 +6,7 @@ from core import theme
 
 
 class Preference(models.Model):
-    """Per-user appearance and notification settings. Rows are created on
+    """Per-user appearance, notification and privacy settings. Rows are created on
     first save; until then the defaults apply (core/theme.py for
     appearance, every notification event on).
 
@@ -34,8 +34,14 @@ class Preference(models.Model):
     notify_reactions = models.BooleanField(default=True)
     # Off: notifications carry a generic body and no message text.
     notify_show_text = models.BooleanField(default=True)
+    # Privacy, both reciprocal (see account/privacy.py): off hides your
+    # read receipts and everyone else's from you, or your online status and
+    # everyone else's from you.
+    read_receipts = models.BooleanField(default=True)
+    show_online = models.BooleanField(default=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    PRIVACY_FIELDS = ("read_receipts", "show_online")
     NOTIFY_FIELDS = (
         "notify_direct",
         "notify_mentions",

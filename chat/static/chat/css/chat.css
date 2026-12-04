@@ -1170,3 +1170,73 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
 @media (forced-colors: active) {
     .palette__row[aria-selected="true"] { outline: 2px solid Highlight; outline-offset: -2px; }
 }
+
+/* Read receipts: one muted line under your newest message ("Seen", "Seen by
+   3", "Seen by everyone"). It lines up with the message text. */
+.receipt {
+    position: relative;
+    display: grid;
+    grid-template-columns: 52px 20px minmax(0, 1fr);
+    column-gap: var(--space-2);
+    margin: 0;
+    padding: 0 var(--space-4) var(--row-pad-y) var(--space-1);
+    color: var(--muted);
+    font-size: var(--text-xs);
+    line-height: 1.4;
+    min-height: 1.4em;
+}
+.receipt__body { grid-column: 3; position: relative; min-width: 0; }
+.receipt__time { cursor: default; }
+.receipt + .msg:not(.msg--cont) { margin-top: var(--group-gap); }
+.receipt__more {
+    display: inline-flex;
+    align-items: center;
+    min-height: 20px;
+    padding: 0 var(--space-1);
+    margin: 0 calc(-1 * var(--space-1));
+    border: 0;
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+}
+.receipt__more { text-decoration: underline dotted; text-underline-offset: 2px; }
+.receipt__more:hover { color: var(--fg); text-decoration: underline solid; text-underline-offset: 2px; }
+.receipt__more:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
+.receipt__more[aria-expanded="true"] { color: var(--fg); }
+.receipt__popover {
+    position: absolute;
+    left: 0;
+    top: calc(100% + 4px);
+    z-index: 5;
+    width: max-content;
+    min-width: 160px;
+    max-width: min(280px, 70vw);
+    max-height: 240px;
+    overflow-y: auto;
+    padding: var(--space-2) var(--space-3);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-md);
+    background: var(--surface);
+    color: var(--fg);
+    box-shadow: var(--shadow-float);
+    font-size: var(--text-sm);
+    line-height: 1.4;
+}
+.receipt--up .receipt__popover { top: auto; bottom: calc(100% + 4px); }
+.receipt__popover[hidden] { display: none; }
+.receipt__popover:focus-visible { outline: 2px solid transparent; box-shadow: var(--shadow-float), var(--focus-ring); }
+.receipt__title { display: block; margin-bottom: var(--space-1); color: var(--muted); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.04em; }
+.receipt__list { margin: 0; padding: 0; list-style: none; }
+.receipt__list li { display: flex; justify-content: space-between; gap: var(--space-3); padding: 2px 0; }
+.receipt__name { min-width: 0; overflow-wrap: anywhere; }
+.receipt__list time { flex: none; color: var(--muted); font-family: var(--font-mono); font-size: var(--text-xs); }
+@container (max-width: 420px) {
+    .receipt { grid-template-columns: 20px minmax(0, 1fr); padding-left: 10px; padding-right: 12px; }
+    .receipt__body { grid-column: 2; }
+}
+@media (pointer: coarse), (max-width: 599px) {
+    .receipt__more { min-height: 44px; min-width: 44px; padding: 0 var(--space-3); margin: -14px calc(-1 * var(--space-3)); position: relative; z-index: 1; }
+    .receipt__list li { padding: var(--space-1) 0; }
+}

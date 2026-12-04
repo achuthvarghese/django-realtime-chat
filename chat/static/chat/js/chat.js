@@ -590,8 +590,15 @@
         }
     }
 
+    // The newest message row (a read receipt may sit after it).
+    const lastRowEl = () => {
+        let node = transcript.lastElementChild;
+        while (node && !node.matches(".msg[data-id]")) node = node.previousElementSibling;
+        return node;
+    };
+
     function updateStop() {
-        const last = transcript.lastElementChild;
+        const last = lastRowEl();
         const row = (currentId && rowFor(currentId)) || (last && last.matches(".msg") ? last : null);
         if (stopRow && stopRow !== row && stopRow.isConnected) setStop(stopRow, false);
         if (row) setStop(row, true);
@@ -634,7 +641,10 @@
         const targetId = transcript.querySelector(".msg--target")?.dataset.id;
         const nodes = [];
         messages.forEach((data, i) => nodes.push(...buildRow(data, messages[i - 1] || null)));
+        closeReceiptPopover();
         transcript.replaceChildren(...nodes);
+        receiptEl = null;
+        renderReceipt();
         stopRow = null;
         if (currentId && !rowFor(currentId)) currentId = null;
         updateStop();
@@ -650,6 +660,7 @@
         messages.push(data);
         emptyNote.hidden = true;
         updateStop();
+        if (data.user === me && data.kind !== "system") resetReceipt(data.id);
     }
 
     // Older messages go above the loaded ones. Only the old first row is
@@ -692,6 +703,7 @@
         messages.unshift(...older);
         emptyNote.hidden = messages.length > 0;
         updateStop();
+        scheduleReceipt();
     }
 
     // message_updated is the authority on text and deletion; reactions_updated
@@ -708,6 +720,10 @@
         }
         if (!data.kind) data = { ...data, kind: messages[index].kind };
         messages[index] = data;
+        if (data.deleted && receipt && receipt.message === data.id) {
+            scheduleReceipt();
+            refetchReceipt();
+        }
         const row = rowFor(data.id);
         if (!row) return;
         const key = focusKey();
@@ -734,6 +750,237 @@
         redrawReactions(data.id);
         setStop(row, row === stopRow);
         restoreFocus(key);
+    }
+
+    // Read receipts. Only under your own newest message: "Seen" in a direct
+    // chat, "Seen by N" (a button opening the names) or "Seen by everyone" in
+    // a group. The server sends the initial state (#receipt-data) and a
+    // `seen` frame when someone reads on; both already follow the privacy
+    // settings, so nothing is hidden or guessed here. The element lives in
+    // the transcript right after the message row, outside the row list that
+    // the arrow keys walk. Renders are debounced; a screen reader hears only
+    // live changes (not the first render) through #receipt-status.
+    const receiptStatus = document.getElementById("receipt-status");
+    const isGroupRoom = document.querySelector(".chat-head")?.dataset.roomType === "group";
+    const readTime = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+    const RECEIPT_DELAY_MS = 250;
+    let receipt = null; // { message, seen_by: [{username, name, read_at}], everyone }
+    let receiptEl = null;
+    let receiptTimer = null;
+    let receiptAnnounce = false;
+    let popoverOpen = false;
+
+    function normalizeReceipt(raw) {
+        if (!raw || typeof raw.message !== "string") return null;
+        const seen = new Map();
+        for (const entry of Array.isArray(raw.seen_by) ? raw.seen_by : []) {
+            if (entry && typeof entry.username === "string" && entry.username !== me) seen.set(entry.username, entry);
+        }
+        return { message: raw.message, seen_by: [...seen.values()], everyone: raw.everyone === true };
+    }
+    receipt = normalizeReceipt(readJSON("receipt-data"));
+
+    function resetReceipt(id) {
+        // Your new message takes the receipt; it stays empty until it is seen.
+        receiptSeq += 1;
+        receipt = { message: id, seen_by: [], everyone: false };
+        scheduleReceipt();
+    }
+
+    function applySeen(data) {
+        if (!data || typeof data.user !== "string" || data.user === me) return;
+        let id = typeof data.message === "string" ? data.message : null;
+        if (!id) {
+            const mine = [...messages].reverse().find((m) => m.user === me && !m.deleted && m.kind !== "system");
+            id = mine ? mine.id : null;
+        }
+        if (!id) return;
+        // Only the newest own message holds the receipt: a late frame for an
+        // older one must not move it back (unless there is no receipt yet).
+        const newest = [...messages].reverse().find((m) => m.user === me && !m.deleted && m.kind !== "system");
+        if (newest && newest.id !== id && receipt) return;
+        if (!receipt || receipt.message !== id) receipt = { message: id, seen_by: [], everyone: false };
+        const entry = { username: data.user, name: data.name || data.user, read_at: data.read_at || null };
+        const at = receipt.seen_by.findIndex((e) => e.username === data.user);
+        if (at === -1) receipt.seen_by.push(entry);
+        else receipt.seen_by[at] = entry;
+        if (typeof data.everyone === "boolean") receipt.everyone = data.everyone;
+        receiptSeq += 1;
+        receiptAnnounce = true;
+        scheduleReceipt();
+    }
+
+    // Ask the server for the receipt (after your newest message is deleted
+    // or the socket reconnected). Only the newest answer is used.
+    let receiptSeq = 0;
+    async function refetchReceipt() {
+        const seq = ++receiptSeq;
+        try {
+            const response = await fetch(`/chat/rooms/${encodeURIComponent(roomId)}/receipt/`, {
+                credentials: "same-origin",
+                headers: { Accept: "application/json" },
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const result = await response.json();
+            if (seq !== receiptSeq) return;
+            receipt = normalizeReceipt(result.receipt);
+            scheduleReceipt();
+        } catch (error) {
+            console.warn("Relay: couldn't refresh the read receipt (%s).", String(error));
+        }
+    }
+
+    function scheduleReceipt() {
+        clearTimeout(receiptTimer);
+        receiptTimer = setTimeout(renderReceipt, RECEIPT_DELAY_MS);
+    }
+
+    function receiptLabel() {
+        if (!isGroupRoom) return "Seen";
+        return receipt.everyone ? "Seen by everyone" : `Seen by ${receipt.seen_by.length}`;
+    }
+
+    function closeReceiptPopover({ focus = false } = {}) {
+        popoverOpen = false;
+        document.removeEventListener("click", onReceiptOutside, true);
+        if (!receiptEl) return;
+        const pop = receiptEl.querySelector(".receipt__popover");
+        const more = receiptEl.querySelector(".receipt__more");
+        receiptEl.classList.remove("receipt--up");
+        if (pop) pop.hidden = true;
+        if (more) more.setAttribute("aria-expanded", "false");
+        popoverOpen = false;
+        document.removeEventListener("click", onReceiptOutside, true);
+        if (focus && more) more.focus();
+    }
+    function onReceiptOutside(event) {
+        if (receiptEl && !receiptEl.contains(event.target)) closeReceiptPopover();
+    }
+    function toggleReceiptPopover() {
+        const pop = receiptEl.querySelector(".receipt__popover");
+        const more = receiptEl.querySelector(".receipt__more");
+        if (popoverOpen) return closeReceiptPopover({ focus: true });
+        pop.hidden = false;
+        // Down when there is room below, else up (never over its own message).
+        receiptEl.classList.remove("receipt--up");
+        const box = scroller.getBoundingClientRect();
+        const rect = more.getBoundingClientRect();
+        const need = pop.offsetHeight + 8;
+        if (rect.bottom + need > box.bottom && rect.top - need > box.top) receiptEl.classList.add("receipt--up");
+        more.setAttribute("aria-expanded", "true");
+        popoverOpen = true;
+        document.addEventListener("click", onReceiptOutside, true);
+        pop.focus({ preventScroll: true });
+        pop.scrollIntoView({ block: "nearest" });
+    }
+
+    function buildReceiptEl() {
+        const p = document.createElement("p");
+        p.className = "receipt";
+        p.setAttribute("aria-live", "off"); // changes are announced by #receipt-status
+        const body = document.createElement("span");
+        body.className = "receipt__body";
+        p.append(body);
+        if (isGroupRoom) {
+            const more = document.createElement("button");
+            more.type = "button";
+            more.className = "receipt__more";
+            more.setAttribute("aria-expanded", "false");
+            more.setAttribute("aria-controls", "receipt-popover");
+            const pop = document.createElement("div");
+            pop.className = "receipt__popover";
+            pop.id = "receipt-popover";
+            pop.setAttribute("role", "group");
+            pop.setAttribute("aria-label", "Seen by");
+            pop.tabIndex = -1;
+            pop.hidden = true;
+            const title = document.createElement("span");
+            title.className = "receipt__title";
+            title.textContent = "Seen by";
+            title.setAttribute("aria-hidden", "true");
+            const list = document.createElement("ul");
+            list.className = "receipt__list";
+            pop.append(title, list);
+            body.append(more, pop);
+            more.addEventListener("click", toggleReceiptPopover);
+        } else {
+            body.append(document.createElement("time"));
+            body.firstChild.className = "receipt__time";
+        }
+        // Escape closes the popover only, and doesn't reach other handlers.
+        p.addEventListener("keydown", (event) => {
+            if (event.key === "Escape" && popoverOpen) {
+                event.preventDefault();
+                event.stopPropagation();
+                closeReceiptPopover({ focus: true });
+            }
+        });
+        p.addEventListener("focusout", (event) => {
+            if (popoverOpen && !p.contains(event.relatedTarget)) closeReceiptPopover();
+        });
+        return p;
+    }
+
+    function renderReceipt() {
+        clearTimeout(receiptTimer);
+        receiptTimer = null;
+        const row = receipt && receipt.seen_by.length ? rowFor(receipt.message) : null;
+        const shown = row && !messages.find((m) => m.id === receipt.message)?.deleted;
+        if (!shown) {
+            if (receiptEl) {
+                if (popoverOpen) closeReceiptPopover();
+                receiptEl.remove();
+                receiptEl = null;
+            }
+            receiptAnnounce = false;
+            return;
+        }
+        const stick = nearBottom();
+        if (!receiptEl) receiptEl = buildReceiptEl();
+        if (row.nextElementSibling !== receiptEl) {
+            row.after(receiptEl);
+            if (stick) scrollToEnd(); // only if you were already at the bottom
+        }
+        receiptEl.dataset.receiptFor = receipt.message;
+        const label = receiptLabel();
+        if (isGroupRoom) {
+            const more = receiptEl.querySelector(".receipt__more");
+            if (more.textContent !== label) more.textContent = label;
+            const list = receiptEl.querySelector(".receipt__list");
+            list.replaceChildren(
+                ...receipt.seen_by.map((entry) => {
+                    const li = document.createElement("li");
+                    const name = document.createElement("span");
+                    name.className = "receipt__name";
+                    name.textContent = entry.name || entry.username;
+                    li.append(name);
+                    const when = entry.read_at ? new Date(entry.read_at) : null;
+                    if (when && !Number.isNaN(when.getTime())) {
+                        const t = document.createElement("time");
+                        t.dateTime = entry.read_at;
+                        t.title = fullFormat.format(when);
+                        t.textContent = readTime.format(when);
+                        li.append(t);
+                    }
+                    return li;
+                }),
+            );
+        } else {
+            const time = receiptEl.querySelector(".receipt__time");
+            time.textContent = label;
+            const when = receipt.seen_by[0].read_at ? new Date(receipt.seen_by[0].read_at) : null;
+            if (when && !Number.isNaN(when.getTime())) {
+                time.dateTime = receipt.seen_by[0].read_at;
+                time.title = fullFormat.format(when);
+            } else {
+                time.removeAttribute("datetime");
+                time.removeAttribute("title");
+            }
+        }
+        if (receiptAnnounce && receiptStatus) {
+            receiptAnnounce = false;
+            receiptStatus.textContent = label === "Seen" ? "Message seen" : label;
+        }
     }
 
     // Reacting. A click shows the change at once and sends the frame; it
@@ -1147,7 +1394,7 @@
     transcript.addEventListener("focusin", (event) => {
         const row = event.target.closest(".msg[data-id]");
         if (!row) return;
-        currentId = row === transcript.lastElementChild ? null : row.dataset.id;
+        currentId = row === lastRowEl() ? null : row.dataset.id;
         updateStop();
     });
 
@@ -1173,7 +1420,7 @@
         if (event.key === "ArrowUp") next = siblingRow(row, -1);
         else if (event.key === "ArrowDown") next = siblingRow(row, 1);
         else if (event.key === "Home") next = transcript.querySelector(".msg[data-id]");
-        else next = transcript.lastElementChild;
+        else next = lastRowEl();
         if (next && next !== row) return moveTo(next);
         // Up from the oldest loaded row loads the page before it.
         if (event.key === "ArrowUp" && hasMore) {
@@ -1282,10 +1529,12 @@
                     attempts = 0;
                     setStatus("live");
                     markRead();
+                    refetchReceipt();
                     document.dispatchEvent(new CustomEvent("relay:room-still-here", { detail: { room: roomId } }));
                 }, STILL_HERE_MS);
                 return;
             } else if (everConnected) {
+                refetchReceipt();
                 showToast("Reconnected. Messages sent while you were away may be missing.", {
                     persist: true,
                     action: { label: "Reload", run: () => window.location.reload() },
@@ -1325,6 +1574,8 @@
                     hideTyping(data.user);
                     markRead();
                 }
+            } else if (data.type === "seen") {
+                applySeen(data);
             } else if (data.type === "typing") {
                 if (data.user !== me) showTyping(data);
             } else if (data.type === "message_updated") {
@@ -1344,6 +1595,7 @@
                 pendingReply = null;
                 dropToggles();
                 closePicker({ focus: false });
+                receipt = null;
                 renderAll();
                 showToast("History cleared for you.");
                 refreshRow();

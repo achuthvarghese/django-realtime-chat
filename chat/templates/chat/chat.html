@@ -95,7 +95,7 @@
                     {% if room_summary.other_username %}
                     <span class="presence-label" data-presence-for="{{ room_summary.other_username }}">Offline</span>
                     {% else %}
-                    <span><span data-member-count>{{ room_summary.member_count }} member{{ room_summary.member_count|pluralize }}</span><span class="presence-count" data-presence-count hidden></span></span>
+                    <span><span data-member-count>{{ room_summary.member_count }} member{{ room_summary.member_count|pluralize }}</span><span class="presence-count" data-presence-count{% if request.user.preference and not request.user.preference.show_online %} data-hide-online{% endif %} hidden></span></span>
                     {% endif %}
                     <span class="typing" id="typing" aria-live="polite" hidden></span>
                 </p>
@@ -130,6 +130,7 @@
         </div>
         <p class="visually-hidden" id="reply-status" aria-live="polite"></p>
         <p class="visually-hidden" id="mention-status" aria-live="polite"></p>
+        <p class="visually-hidden" id="receipt-status" aria-live="polite"></p>
 
         <form class="composer" id="composer" autocomplete="off">
             <label class="visually-hidden" for="message">Message {{ room_summary.title }}</label>
@@ -168,6 +169,7 @@
         {{ room_summary.member_usernames|json_script:"room-members" }}
         {{ room_members|json_script:"room-member-list" }}
         {{ room_summary.id|json_script:"room-id" }}
+        {{ receipt|json_script:"receipt-data" }}
         {{ reaction_emoji|json_script:"reaction-emoji" }}
 
         {# Shown by chat.js when the room goes away while open; text is filled in as text. #}

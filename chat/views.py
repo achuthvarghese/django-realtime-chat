@@ -8,6 +8,7 @@ from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from chat import groups, presence, services
@@ -24,6 +25,7 @@ from chat.presenters import (
     room_title,
     rooms_for,
 )
+from chat.receipts import receipt_for
 from chat.services import (
     MAX_GROUP_NAME,
     RoomError,
@@ -137,6 +139,7 @@ def chat(request):
     room_messages = []
     has_more = False
     members = []
+    receipt = None
 
     room_id = request.GET.get("room")
     if room_id:
@@ -163,6 +166,7 @@ def chat(request):
             return redirect("chat:chat")
         room_messages, has_more = history_page(room, request.user)
         members = room_members(room)
+        receipt = receipt_for(request.user, room)
 
     me = display_name(request.user)
     context = {
@@ -177,6 +181,8 @@ def chat(request):
         "reaction_emoji": reaction_emoji_table(),
         "room_members": members,
         "jump_message_id": jump_message_id,
+        # The viewer's read receipt (chat/receipts.py), or None.
+        "receipt": receipt,
     }
     return render(request, "chat/chat.html", context)
 
@@ -440,3 +446,16 @@ def room_summaries_view(request):
     """Every sidebar row as JSON, most recent first. The list resyncs with it
     after its socket reconnects."""
     return JsonResponse({"rooms": room_summaries(request.user)})
+
+
+@login_required
+@require_GET
+@never_cache
+def room_receipt_view(request, room_id):
+    """The viewer's read receipt for the room as JSON (live re-targeting and
+    reconnects): {"receipt": null | {...}}. Members only; null when the
+    viewer hides receipts."""
+    if room_summary(request.user, room_id) is None:
+        raise Http404("Room not found")
+    room = get_object_or_404(Room, pk=room_id)
+    return JsonResponse({"receipt": receipt_for(request.user, room)})

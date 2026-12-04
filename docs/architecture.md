@@ -54,6 +54,7 @@ Inside `chat`, each module has one job:
 | `notifications.py` | Browser notifications: who is notified about a new message (`for_new_message`) or an added reaction (`for_reaction`), the title and body (100-character excerpt, or a fixed phrase with **Show message text** off), the rate limits, and sending `inbox.notify` to each recipient's inbox after commit. See [Notifications](#notifications) |
 | `presenters.py` | Turn rooms and messages into plain data for templates, JSON and sockets, including every message's `reactions` and `mentions` lists and each room's `muted` flag |
 | `presence.py` | Online status (`Connection`), and unread and mention counts (`ReadState`), and `mark_read`, which tells your other tabs (`room_read`) when it newly read messages |
+| `receipts.py` | Read receipts: `receipt_for` (the receipt under your newest message), `seen_frames` and `notify_seen` (the `seen` frame to one author). Both privacy switches are reciprocal (`account/privacy.py`). `mark_read` with `notify=True` costs about 10 queries on a first read of a room, whatever the member count |
 | `views.py` | HTTP: chat page, people search, message search (`search`), start chats, history pages, Details panel, group actions, mute |
 | `channels/consumers.py` | WebSockets: `ChatConsumer` (one room) and `InboxConsumer` (everything else) |
 
