@@ -700,6 +700,7 @@ class ChatConsumer(PureDispatchMixin, AsyncWebsocketConsumer):
                     members,
                     payload.get("whisper_to"),
                     original,
+                    content,
                 )
                 if recipients is not None:
                     # A whisper's audience is the sender and the recipients:

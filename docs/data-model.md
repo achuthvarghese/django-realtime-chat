@@ -104,6 +104,8 @@ a reply to a whisper is always a whisper to the same people. Mention rows of a
 whisper only name its audience, on save and on edit. Admins get no extra access
 through the app; Django `/admin` shows `content` as for any message.
 
+A member who is removed and added again regains the whispers they were a recipient of (and gets replies to them), as with every message: `visible_for` rows are not removed when someone leaves. A `/whisper` text sent without `whisper_to` is refused ("Say who to whisper to, like /whisper @name"), so it can't be stored as a normal message. Typing suppression while whispering is client-side only; the server has no typing state per audience. Receipts follow the author's newest message, so after a whisper it is the receipt of the whisper (audience only).
+
 Migration `chat/0011_message_whisper` adds both fields and the constraint. It
 needs no data migration (existing messages are not whispers).
 

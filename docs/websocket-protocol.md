@@ -198,6 +198,7 @@ Refused with a 400 `error` frame (`"for": "save_message"`), nothing saved:
 | `Whispers are for groups` | The room is a direct chat |
 | `You can only whisper to people in this chat` | A name is unknown, not a member, wrongly cased or not a string, `whisper_to` isn't a list, or only your own name was given |
 | `Send it as a normal message` | The names are every other member of the group |
+| `Say who to whisper to, like /whisper @name` | No `whisper_to` (and not a reply to a whisper) but the text still starts with `/whisper` (case-insensitive, after any spaces or zero-width characters, even as `/whisper@arjun`). A safety net: it stops a mistyped command from showing the text to everyone |
 | `Replies to a whisper go to the same people` | `reply_to` is a whisper and `whisper_to` is not exactly its other people |
 
 Replying to a whisper always sends a whisper to the same people: the original's
@@ -207,9 +208,13 @@ all of them have left, the reply is refused as `You can't reply to that
 message`; so is a reply from someone who can't see the whisper (the same answer
 as for any hidden message). A whisper may reply to a normal message.
 
+Someone removed from the group and added again regains the whispers they were a recipient of, like every other message (their visibility rows were never removed), and gets replies to them.
+
 Typing frames have no whisper state: the page simply stops sending `typing`
 while a whisper is being written, so a whisper never shows "is typing" to
-people outside it.
+people outside it. The server does not enforce this: suppression is client-side only.
+
+Read receipts attach to the author's newest message. After a whisper, that is the whisper, so reads of the author's earlier messages by people outside the whisper don't show. A `seen` frame for a whisper goes only to its author, `everyone` there means everyone in the audience, and `seen_by` always names the readers, so a client can show names rather than "everyone". The `read_at` of a whisper's `seen` can equal the whisper's own time: a timing hint to the sender only, accepted.
 
 ### `edit_message`
 

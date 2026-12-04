@@ -1,6 +1,7 @@
 """Creating rooms (direct chats between two people and group rooms), muting
 them, searching messages and deleting one's own messages in a room."""
 
+import re
 import uuid
 
 from django.contrib.auth import get_user_model
@@ -112,7 +113,13 @@ WHISPER_EVERYONE = "Send it as a normal message"
 WHISPER_REPLY_SAME = "Replies to a whisper go to the same people"
 # A reply to a whisper whose other people have all left the chat.
 WHISPER_NOBODY = "You can't reply to that message"
+WHISPER_SAY_WHO = "Say who to whisper to, like /whisper @name"
 MAX_USERNAME_LENGTH = 150
+# A message that still starts with the /whisper command (the page turns it
+# into `whisper_to`): sent as plain text it would show the secret to everyone.
+# Leading whitespace and zero-width characters are skipped; no word boundary,
+# so "/whisper@arjun" is caught too.
+_WHISPER_COMMAND = re.compile("^[\\s\u200b-\u200d\u2060\ufeff]*/whisper", re.IGNORECASE)
 
 
 class WhisperError(ValueError):
@@ -120,12 +127,13 @@ class WhisperError(ValueError):
     above and is what the sender sees."""
 
 
-def resolve_whisper(room, sender, members, names, original=None):
+def resolve_whisper(room, sender, members, names, original=None, content=""):
     """The recipients of a message to be sent in `room` by `sender`: a list
     of users (never including the sender), or None for a normal message.
     `members` are the room's current members (the sender included), `names`
     the frame's `whisper_to` (anything; None or [] means none) and `original`
-    the message being replied to, if any.
+    the message being replied to, if any, and `content` its text (a text
+    still starting with "/whisper" but with no `whisper_to` is refused).
 
     A reply to a whisper is always a whisper to the same people (the
     original's sender and recipients, minus the replier, who are still
@@ -142,6 +150,8 @@ def resolve_whisper(room, sender, members, names, original=None):
         raise WhisperError(WHISPER_UNKNOWN)
     reply_to_whisper = original is not None and original.whisper
     if not names and not reply_to_whisper:
+        if _WHISPER_COMMAND.match(content or ""):
+            raise WhisperError(WHISPER_SAY_WHO)
         return None
     if room.type != Room.RoomTypes.GROUP:
         raise WhisperError(WHISPER_ONLY_GROUPS)

@@ -13,7 +13,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from chat import presence, receipts, services
-from chat.models import Mention, Message, ReadState
+from chat.models import Membership, Mention, Message, ReadState
 from chat.presenters import (
     message_data,
     reply_data,
@@ -876,3 +876,93 @@ class TestQueries:
             summaries = room_summaries_for_users(room.pk, users)
         assert len(summaries) == MAX_GROUP_MEMBERS - 1
         assert len(ctx) <= 8
+
+
+SAY_WHO = "Say who to whisper to, like /whisper @name"
+
+
+@pytest.mark.django_db(transaction=True)
+class TestWhisperCommandGuard:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "/whisper @arjun hi",
+            "/whisper@arjun hi",
+            "  /WHISPER hi",
+            "​﻿/Whisper",
+            "\n/whisperx",
+        ],
+    )
+    async def test_command_without_recipients_is_refused(
+        self, maya, arjun, lee, team, text
+    ):
+        sender = await open_room(team, maya)
+        other = await open_room(team, lee)
+        await sender.send_json_to({"type": "save_message", "message": text})
+        frame = await sender.receive_json_from()
+        assert (frame["type"], frame["message"]) == ("error", SAY_WHO)
+        assert frame["for"] == "save_message"
+        assert not await database_sync_to_async(Message.objects.exists)()
+        assert await other.receive_nothing(timeout=0.3)
+        await sender.disconnect()
+        await other.disconnect()
+
+    @pytest.mark.parametrize("text", ["hello /whisper", "/whis", "/me waves"])
+    async def test_other_text_is_a_normal_message(self, maya, arjun, lee, team, text):
+        sender = await open_room(team, maya)
+        await sender.send_json_to({"type": "save_message", "message": text})
+        assert (await sender.receive_json_from())["type"] == "save_message"
+        await sender.disconnect()
+
+    async def test_command_text_with_recipients_is_a_whisper(
+        self, maya, arjun, lee, team
+    ):
+        sender = await open_room(team, maya)
+        await send_whisper(sender, ["arjun"], "/whisper is the command")
+        assert (await sender.receive_json_from())["whisper_to"] is not None
+        await sender.disconnect()
+
+
+@pytest.mark.django_db(transaction=True)
+class TestRejoinAndForeignAudience:
+    async def test_readded_recipient_regains_the_whisper_and_replies(
+        self, maya, arjun, lee, sam, team
+    ):
+        original = await database_sync_to_async(whisper)(team, maya, [arjun], "secret")
+
+        def leave_and_rejoin():
+            team.memberships.filter(user=arjun).delete()
+            Membership.objects.create(room=team, user=arjun)
+
+        await database_sync_to_async(leave_and_rejoin)()
+        page, _ = await database_sync_to_async(history_page)(team, arjun)
+        assert [m["message"] for m in page] == ["secret"]
+        # A later reply to it reaches him again.
+        sender = await open_room(team, maya)
+        recipient = await open_room(team, arjun)
+        await sender.send_json_to(
+            {"type": "save_message", "message": "re", "reply_to": str(original.id)}
+        )
+        frame = await recipient.receive_json_from()
+        assert [p["username"] for p in frame["whisper_to"]] == ["arjun"]
+        await sender.disconnect()
+        await recipient.disconnect()
+
+    async def test_normal_reply_with_foreign_whisper_to_creates_nothing(
+        self, maya, arjun, lee, sam, team
+    ):
+        original = await database_sync_to_async(whisper)(team, maya, [arjun], "secret")
+        sender = await open_room(team, arjun)
+        await sender.send_json_to(
+            {
+                "type": "save_message",
+                "message": "re",
+                "reply_to": str(original.id),
+                "whisper_to": ["sam"],
+            }
+        )
+        frame = await sender.receive_json_from()
+        assert (frame["type"], frame["message"]) == ("error", SAME_PEOPLE)
+        count = await database_sync_to_async(Message.objects.filter(room=team).count)()
+        assert count == 1  # only the original
+        await sender.disconnect()
