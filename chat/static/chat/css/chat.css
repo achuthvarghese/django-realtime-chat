@@ -1183,6 +1183,7 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
     color: var(--muted);
     font-size: var(--text-xs);
     line-height: 1.4;
+    min-height: 1.4em;
 }
 .receipt__body { grid-column: 3; position: relative; min-width: 0; }
 .receipt__time { cursor: default; }
@@ -1200,13 +1201,14 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
     font: inherit;
     cursor: pointer;
 }
-.receipt__more:hover { color: var(--fg); text-decoration: underline; }
-.receipt__more:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.receipt__more { text-decoration: underline dotted; text-underline-offset: 2px; }
+.receipt__more:hover { color: var(--fg); text-decoration: underline solid; text-underline-offset: 2px; }
+.receipt__more:focus-visible { outline: 2px solid transparent; box-shadow: var(--focus-ring); }
 .receipt__more[aria-expanded="true"] { color: var(--fg); }
 .receipt__popover {
     position: absolute;
     left: 0;
-    bottom: calc(100% + 4px);
+    top: calc(100% + 4px);
     z-index: 5;
     width: max-content;
     min-width: 160px;
@@ -1222,8 +1224,9 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
     font-size: var(--text-sm);
     line-height: 1.4;
 }
+.receipt--up .receipt__popover { top: auto; bottom: calc(100% + 4px); }
 .receipt__popover[hidden] { display: none; }
-.receipt__popover:focus-visible { outline: none; box-shadow: var(--shadow-float), var(--focus-ring); }
+.receipt__popover:focus-visible { outline: 2px solid transparent; box-shadow: var(--shadow-float), var(--focus-ring); }
 .receipt__title { display: block; margin-bottom: var(--space-1); color: var(--muted); font-size: var(--text-xs); text-transform: uppercase; letter-spacing: 0.04em; }
 .receipt__list { margin: 0; padding: 0; list-style: none; }
 .receipt__list li { display: flex; justify-content: space-between; gap: var(--space-3); padding: 2px 0; }
@@ -1234,6 +1237,6 @@ button.msg__quote:focus-visible { background: var(--hover); color: var(--fg); }
     .receipt__body { grid-column: 2; }
 }
 @media (pointer: coarse), (max-width: 599px) {
-    .receipt__more { min-height: 44px; min-width: 44px; padding: 0 var(--space-3); margin: -12px calc(-1 * var(--space-3)); }
+    .receipt__more { min-height: 44px; min-width: 44px; padding: 0 var(--space-3); margin: -14px calc(-1 * var(--space-3)); position: relative; z-index: 1; }
     .receipt__list li { padding: var(--space-1) 0; }
 }

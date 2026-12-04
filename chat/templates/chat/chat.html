@@ -95,7 +95,7 @@
                     {% if room_summary.other_username %}
                     <span class="presence-label" data-presence-for="{{ room_summary.other_username }}">Offline</span>
                     {% else %}
-                    <span><span data-member-count>{{ room_summary.member_count }} member{{ room_summary.member_count|pluralize }}</span><span class="presence-count" data-presence-count hidden></span></span>
+                    <span><span data-member-count>{{ room_summary.member_count }} member{{ room_summary.member_count|pluralize }}</span><span class="presence-count" data-presence-count{% if request.user.preference and not request.user.preference.show_online %} data-hide-online{% endif %} hidden></span></span>
                     {% endif %}
                     <span class="typing" id="typing" aria-live="polite" hidden></span>
                 </p>

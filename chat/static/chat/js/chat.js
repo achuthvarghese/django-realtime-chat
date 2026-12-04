@@ -641,6 +641,7 @@
         const targetId = transcript.querySelector(".msg--target")?.dataset.id;
         const nodes = [];
         messages.forEach((data, i) => nodes.push(...buildRow(data, messages[i - 1] || null)));
+        closeReceiptPopover();
         transcript.replaceChildren(...nodes);
         receiptEl = null;
         renderReceipt();
@@ -719,7 +720,10 @@
         }
         if (!data.kind) data = { ...data, kind: messages[index].kind };
         messages[index] = data;
-        if (data.deleted && receipt && receipt.message === data.id) scheduleReceipt();
+        if (data.deleted && receipt && receipt.message === data.id) {
+            scheduleReceipt();
+            refetchReceipt();
+        }
         const row = rowFor(data.id);
         if (!row) return;
         const key = focusKey();
@@ -778,6 +782,7 @@
 
     function resetReceipt(id) {
         // Your new message takes the receipt; it stays empty until it is seen.
+        receiptSeq += 1;
         receipt = { message: id, seen_by: [], everyone: false };
         scheduleReceipt();
     }
@@ -790,14 +795,39 @@
             id = mine ? mine.id : null;
         }
         if (!id) return;
+        // Only the newest own message holds the receipt: a late frame for an
+        // older one must not move it back (unless there is no receipt yet).
+        const newest = [...messages].reverse().find((m) => m.user === me && !m.deleted && m.kind !== "system");
+        if (newest && newest.id !== id && receipt) return;
         if (!receipt || receipt.message !== id) receipt = { message: id, seen_by: [], everyone: false };
         const entry = { username: data.user, name: data.name || data.user, read_at: data.read_at || null };
         const at = receipt.seen_by.findIndex((e) => e.username === data.user);
         if (at === -1) receipt.seen_by.push(entry);
         else receipt.seen_by[at] = entry;
         if (typeof data.everyone === "boolean") receipt.everyone = data.everyone;
+        receiptSeq += 1;
         receiptAnnounce = true;
         scheduleReceipt();
+    }
+
+    // Ask the server for the receipt (after your newest message is deleted
+    // or the socket reconnected). Only the newest answer is used.
+    let receiptSeq = 0;
+    async function refetchReceipt() {
+        const seq = ++receiptSeq;
+        try {
+            const response = await fetch(`/chat/rooms/${encodeURIComponent(roomId)}/receipt/`, {
+                credentials: "same-origin",
+                headers: { Accept: "application/json" },
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const result = await response.json();
+            if (seq !== receiptSeq) return;
+            receipt = normalizeReceipt(result.receipt);
+            scheduleReceipt();
+        } catch (error) {
+            console.warn("Relay: couldn't refresh the read receipt (%s).", String(error));
+        }
     }
 
     function scheduleReceipt() {
@@ -811,9 +841,12 @@
     }
 
     function closeReceiptPopover({ focus = false } = {}) {
+        popoverOpen = false;
+        document.removeEventListener("click", onReceiptOutside, true);
         if (!receiptEl) return;
         const pop = receiptEl.querySelector(".receipt__popover");
         const more = receiptEl.querySelector(".receipt__more");
+        receiptEl.classList.remove("receipt--up");
         if (pop) pop.hidden = true;
         if (more) more.setAttribute("aria-expanded", "false");
         popoverOpen = false;
@@ -828,6 +861,12 @@
         const more = receiptEl.querySelector(".receipt__more");
         if (popoverOpen) return closeReceiptPopover({ focus: true });
         pop.hidden = false;
+        // Down when there is room below, else up (never over its own message).
+        receiptEl.classList.remove("receipt--up");
+        const box = scroller.getBoundingClientRect();
+        const rect = more.getBoundingClientRect();
+        const need = pop.offsetHeight + 8;
+        if (rect.bottom + need > box.bottom && rect.top - need > box.top) receiptEl.classList.add("receipt--up");
         more.setAttribute("aria-expanded", "true");
         popoverOpen = true;
         document.addEventListener("click", onReceiptOutside, true);
@@ -848,11 +887,10 @@
             more.className = "receipt__more";
             more.setAttribute("aria-expanded", "false");
             more.setAttribute("aria-controls", "receipt-popover");
-            more.setAttribute("aria-haspopup", "dialog");
             const pop = document.createElement("div");
             pop.className = "receipt__popover";
             pop.id = "receipt-popover";
-            pop.setAttribute("role", "dialog");
+            pop.setAttribute("role", "group");
             pop.setAttribute("aria-label", "Seen by");
             pop.tabIndex = -1;
             pop.hidden = true;
@@ -897,8 +935,12 @@
             receiptAnnounce = false;
             return;
         }
+        const stick = nearBottom();
         if (!receiptEl) receiptEl = buildReceiptEl();
-        if (row.nextElementSibling !== receiptEl) row.after(receiptEl);
+        if (row.nextElementSibling !== receiptEl) {
+            row.after(receiptEl);
+            if (stick) scrollToEnd(); // only if you were already at the bottom
+        }
         receiptEl.dataset.receiptFor = receipt.message;
         const label = receiptLabel();
         if (isGroupRoom) {
@@ -1487,10 +1529,12 @@
                     attempts = 0;
                     setStatus("live");
                     markRead();
+                    refetchReceipt();
                     document.dispatchEvent(new CustomEvent("relay:room-still-here", { detail: { room: roomId } }));
                 }, STILL_HERE_MS);
                 return;
             } else if (everConnected) {
+                refetchReceipt();
                 showToast("Reconnected. Messages sent while you were away may be missing.", {
                     persist: true,
                     action: { label: "Reload", run: () => window.location.reload() },
