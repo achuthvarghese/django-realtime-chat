@@ -79,6 +79,7 @@
 | #43 | dev-tab-sync-fixes | Phase 11e: clearing a chat clears its badges in your other tabs (into `dev`) |
 | #44 | dev-release-v1.3.0 | CHANGELOG: v1.3.0 release notes (into `dev`; Unreleased split into P11e/11d/11b sections) |
 | #45 | dev → master | Release v1.3.0 (merged 3 Dec, merge commit ed8cb03); dev fast-forwarded to ed8cb03 |
+| #46 | dev-async-delivery | Phase 13: async delivery (into `dev`, merged 4 Dec) |
 
 ## Key decisions
 
@@ -229,11 +230,20 @@
   `room_refresh`. Built directly. Deferred: late room_activity race after a
   clear. Details in `phases/tab-sync-fixes/`.
 
+- **Phase 13 (async delivery):** PR #46 (merged 4 Dec). Async consumers with a sync core,
+  two-call save with a background follow-up, typing off the DB thread, shared inbox send gate,
+  Redis pool 1000. First room frame 70 → 16 ms, typing under load 149 → 18 ms. Details in
+  `phases/async-delivery/`.
+- **C4 privacy (planned, 3 Dec):** `plans/c4-privacy.md`, Avk: all recommended (receipts on by
+  default, reciprocal, "Seen" / "Seen by N", hide online status reciprocal, no typing hide,
+  muted chats as usual). Next after the sign-out fix.
+
 ## Roadmap
 
 Plan v1.2 (3 Dec 2026, `plans/next-phases-plan-v1.2.md`): P11e tab-sync fix
-(MERGED #43) → release v1.3.0 (notes PR #44) → P13 async delivery → C1
-catch-up → C4 privacy → C3 whispers → C2 quiet hours → C5 guest rooms.
+(MERGED #43) → release v1.3.0 (#44, #45 merged; tag pending, Avk pushes it) → P13 async
+delivery (MERGED #46) → sign-out closes other sockets (small PR, Avk 4 Dec) → C4 privacy →
+C3 whispers → C2 quiet hours (Avk 3 Dec order) → C1 catch-up, C5 guest rooms later.
 
 
 Decided after P10d (29 Nov 2026):

@@ -1,0 +1,36 @@
+br2 (7d2dbed) pooled 3 runs x 20; item3 on a61c19e below
+plain.first_room_other                     med    16.4 p95    20.6 n=60
+plain.last_room                            med    24.0 p95    29.1 n=60
+plain.sender_first                         med    22.7 p95    27.3 n=60
+plain.first_inbox                          med    55.0 p95    71.3 n=60
+plain.last_inbox                           med   127.6 p95   175.4 n=60
+plain.last_any                             med   127.6 p95   175.4 n=60
+plain.n_frames_room                        med    49.0 p95    49.0 n=60
+plain.n_frames_inbox                       med   110.0 p95   198.0 n=60
+plain.queries                              med    10.0 p95    14.0 n=60
+all49.first_room_other                     med    16.7 p95    20.9 n=60
+all49.last_room                            med    25.6 p95    30.3 n=60
+all49.sender_first                         med    24.6 p95    29.3 n=60
+all49.first_inbox                          med    55.1 p95    64.8 n=60
+all49.last_inbox                           med   138.9 p95   190.6 n=60
+all49.last_any                             med   138.9 p95   190.6 n=60
+all49.n_frames_room                        med    49.0 p95    49.0 n=60
+all49.n_frames_inbox                       med   166.0 p95   196.0 n=60
+all49.queries                              med    11.0 p95    11.0 n=60
+typing_idle.ms                             med     3.2 p95     7.6 n=60
+typing_during_all.first_room_other         med    17.9 p95    28.4 n=60
+typing_during_all.last_room                med    26.8 p95    38.5 n=60
+typing_during_all.sender_first             med    25.7 p95    37.9 n=60
+typing_during_all.first_inbox              med    57.0 p95    74.8 n=60
+typing_during_all.last_inbox               med   139.5 p95   192.1 n=60
+typing_during_all.last_any                 med   139.5 p95   192.1 n=60
+typing_during_all.n_frames_room            med    49.0 p95    49.0 n=60
+typing_during_all.n_frames_inbox           med   157.0 p95   198.0 n=60
+typing_during_all.queries                  med    11.5 p95    12.0 n=60
+typing_during_all.typing_ms                med    18.4 p95    74.5 n=60
+closed 147 sockets; offline frames for 6/49 users; first-all 8.0s
+MaxConn/TooMany/CouldNotLeave: 297 Tracebacks: 99
+closed 147 sockets; offline frames for 5/49 users; first-all 8.0s
+MaxConn/TooMany/CouldNotLeave: 282 Tracebacks: 94
+closed 147 sockets; offline frames for 5/49 users; first-all 8.0s
+MaxConn/TooMany/CouldNotLeave: 282 Tracebacks: 94

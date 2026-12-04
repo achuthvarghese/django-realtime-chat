@@ -1,0 +1,31 @@
+dev: pooled 3 server runs x 20 samples; 50 members, 5000 msgs, 100 inbox + 50 roomA + 2 roomB sockets, Redis, Daphne; ms
+plain.first_room_other                   med    69.8 p95   101.0 max   155.1 n=60/60
+plain.last_room                          med    92.6 p95   141.5 max   188.3 n=60/60
+plain.sender_first                       med   104.4 p95   154.6 max   212.2 n=60/60
+plain.first_inbox                        med    93.0 p95   142.5 max   189.5 n=60/60
+plain.last_inbox                         med   165.5 p95   258.7 max   324.9 n=60/60
+plain.last_any                           med   165.5 p95   258.7 max   324.9 n=60/60
+plain.n_frames_room                      med    49.0 p95    49.0 max    49.0 n=60/60
+plain.n_frames_inbox                     med   110.0 p95   198.0 max   198.0 n=60/60
+plain.queries                            med     9.0 p95    13.0 max    13.0 n=60/60
+all49.first_room_other                   med    67.0 p95    84.4 max    93.4 n=60/60
+all49.last_room                          med    91.1 p95   119.1 max   136.2 n=60/60
+all49.sender_first                       med   103.9 p95   137.1 max   159.6 n=60/60
+all49.first_inbox                        med    91.6 p95   120.5 max   137.1 n=60/60
+all49.last_inbox                         med   191.0 p95   241.0 max   308.3 n=60/60
+all49.last_any                           med   191.0 p95   241.0 max   308.3 n=60/60
+all49.n_frames_room                      med    49.0 p95    49.0 max    49.0 n=60/60
+all49.n_frames_inbox                     med   166.0 p95   196.0 max   198.0 n=60/60
+all49.queries                            med    10.0 p95    10.0 max    10.0 n=60/60
+typing_idle.ms                           med     5.3 p95     6.5 max    12.2 n=60/60
+typing_during_all.first_room_other       med    63.2 p95    85.8 max   105.0 n=60/60
+typing_during_all.last_room              med    85.7 p95   114.2 max   132.2 n=60/60
+typing_during_all.sender_first           med   100.4 p95   133.5 max   148.4 n=60/60
+typing_during_all.first_inbox            med    89.4 p95   118.3 max   132.8 n=60/60
+typing_during_all.last_inbox             med   163.7 p95   234.9 max   242.7 n=60/60
+typing_during_all.last_any               med   164.6 p95   235.8 max   244.3 n=60/60
+typing_during_all.n_frames_room          med    49.0 p95    49.0 max    49.0 n=60/60
+typing_during_all.n_frames_inbox         med   157.0 p95   198.0 max   198.0 n=60/60
+typing_during_all.queries                med    11.0 p95    11.0 max    11.0 n=60/60
+typing_during_all.typing_ms              med   149.3 p95   220.5 max   229.0 n=60/60
+error frames: 0
