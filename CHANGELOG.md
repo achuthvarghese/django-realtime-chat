@@ -6,6 +6,25 @@ into `dev`, and a release takes `dev` into `master` (see
 
 ## Unreleased
 
+## Phase C4: privacy
+
+### Added
+- Settings → Privacy with two switches, **Share read receipts** and **Show
+  when I'm online** (migration `account/0006_privacy_preferences`). Both are
+  reciprocal: hide yours and you don't see other people's.
+- Read receipts: "Seen" under your newest message in a direct chat, and "Seen
+  by N" / "Seen by everyone" in a group. New `seen` room frame, sent to the
+  author's sockets only; "everyone" counts only members who can see the
+  message and is never shown as "N of M".
+- `GET /chat/rooms/<uuid>/receipt/` (`chat:room_receipt`) returns the current
+  receipt, used after a delete and on reconnect.
+- Demo users omar (hides receipts) and priya (hides online status).
+
+### Changed
+- Hidden online status removes you from other people's presence and shows you
+  nobody online; changing it updates all your tabs through a fresh
+  `presence_snapshot`.
+
 ## Phase 13: async delivery
 
 ### Changed

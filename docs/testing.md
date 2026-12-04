@@ -172,6 +172,17 @@ around each test, since the rate limits live there):
 | `TestNotificationRateLimitsBatched` | 49 recipients cost four cache calls |
 | `TestModesKeepOrder` | A recipient listed twice counts in order |
 
+`chat/test_receipts.py` (read receipts and hidden online status) and
+`account/test_privacy.py` (Settings → Privacy page and predicates):
+
+| Class | Covers |
+| --- | --- |
+| `TestReceiptFor`, `TestSeenFrames` | Who counts as a reader, `everyone`, reciprocity, deleted and system messages, late joiners and cleared history |
+| `TestLateJoinerHiding` | A late joiner who hides receipts doesn't change `everyone`; a hidden reader costs one query |
+| `TestReceiptEndpoint` | `chat:room_receipt`: member, non-member (404), login, GET only, hidden viewer gets null, re-targets after deleting the newest message |
+| `TestChatPageReceipt`, `TestQueryCounts`, `TestSeenOverSockets` | Page context, flat query counts at `MAX_GROUP_MEMBERS`, `seen` frames to the author only |
+| `TestHiddenOnline`, `TestHiddenOnlineSockets` | Presence hiding rules and the `inbox.snapshot` on a visibility change |
+
 `TestReplyMigration` now migrates back to the latest schema when it's done,
 so later tests see every table.
 

@@ -8,6 +8,7 @@ from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from chat import groups, presence, services
@@ -445,3 +446,16 @@ def room_summaries_view(request):
     """Every sidebar row as JSON, most recent first. The list resyncs with it
     after its socket reconnects."""
     return JsonResponse({"rooms": room_summaries(request.user)})
+
+
+@login_required
+@require_GET
+@never_cache
+def room_receipt_view(request, room_id):
+    """The viewer's read receipt for the room as JSON (live re-targeting and
+    reconnects): {"receipt": null | {...}}. Members only; null when the
+    viewer hides receipts."""
+    if room_summary(request.user, room_id) is None:
+        raise Http404("Room not found")
+    room = get_object_or_404(Room, pk=room_id)
+    return JsonResponse({"receipt": receipt_for(request.user, room)})

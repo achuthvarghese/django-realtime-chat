@@ -8,7 +8,7 @@ Receipts are reciprocal: someone who hides theirs neither shows up in
 other people's receipts nor sees anyone's (see account/privacy.py).
 
 "Everyone" means every current member who can see the message (the author
-aside) has read it and nobody in the room hides receipts; it is never
+aside) has read it and none of those members hides receipts; it is never
 shown as "N of M", because that would reveal who hides them.
 
 Shapes (also in docs/websocket-protocol.md):
@@ -84,12 +84,13 @@ def _readers(members, author_id, created_at, visible):
 
 
 def _everyone(members, author_id, created_at, visible):
-    if not all(m.shares for m in members):
-        return False
+    # Only eligible members count: someone who joined after the message (or
+    # can't see it) must not influence it, or their hidden setting could be
+    # inferred from "Seen by everyone".
     eligible = [m for m in members if m.user_id != author_id and m.user_id in visible]
-    return bool(eligible) and all(
-        m.read_at is not None and m.read_at >= created_at for m in eligible
-    )
+    if not eligible or not all(m.shares for m in eligible):
+        return False
+    return all(m.read_at is not None and m.read_at >= created_at for m in eligible)
 
 
 def receipt_for(viewer, room):
@@ -135,6 +136,10 @@ def seen_frames(reader, room, before, when):
     has just read (the read marker moved from `before`, None if there was
     none, to `when`). Empty when the reader hides receipts. At most four
     queries and one frame per other member."""
+    members = {m.user_id: m for m in _members(room)}
+    me = members.get(reader.pk)
+    if me is None or not me.shares:
+        return []
     # Each other person's newest message since the old marker. If it is
     # newer than `when` the reader hasn't read it, so there is nothing new
     # to tell its author.
@@ -149,10 +154,6 @@ def seen_frames(reader, room, before, when):
         if row["newest"] <= when
     }
     if not newest:
-        return []
-    members = {m.user_id: m for m in _members(room)}
-    me = members.get(reader.pk)
-    if me is None or not me.shares:
         return []
     authors = [pk for pk in newest if pk in members and members[pk].shares]
     if not authors:

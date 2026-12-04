@@ -685,3 +685,84 @@ class TestHiddenOnlineSockets:
         ] == ["maya"]
         await maya_inbox.disconnect()
         await arjun_inbox.disconnect()
+
+
+@pytest.mark.django_db
+class TestLateJoinerHiding:
+    def test_late_joiner_hiding_does_not_change_everyone(self, maya, arjun, lee, group):
+        message = say(group, maya, 1, visible=[maya, arjun])
+        read(arjun, group, 5)
+        hide(lee, read_receipts=False)  # joined after: can't see the message
+        assert receipts.receipt_for(maya, group)["everyone"] is True
+        frames = receipts.seen_frames(arjun, group, None, at(5))
+        assert [f["everyone"] for _, f in frames] == [True]
+        assert frames[0][1]["message"] == str(message.id)
+
+    def test_eligible_member_hiding_still_blocks_everyone(
+        self, maya, arjun, lee, group
+    ):
+        say(group, maya, 1)
+        read(arjun, group, 5)
+        read(lee, group, 5)
+        hide(lee, read_receipts=False)
+        assert receipts.receipt_for(maya, group)["everyone"] is False
+
+    def test_hidden_reader_costs_one_query(self, maya, arjun, room):
+        say(room, maya, 1)
+        hide(arjun, read_receipts=False)
+        with CaptureQueriesContext(connection) as ctx:
+            assert receipts.seen_frames(arjun, room, None, at(5)) == []
+        assert len(ctx.captured_queries) == 1
+
+
+@pytest.mark.django_db
+class TestReceiptEndpoint:
+    def url(self, room):
+        return reverse("chat:room_receipt", args=[room.id])
+
+    def test_member_gets_receipt(self, client, maya, arjun, room):
+        message = say(room, maya, 1)
+        read(arjun, room, 1)
+        client.force_login(maya)
+        response = client.get(self.url(room))
+        assert response.status_code == 200
+        assert "no-cache" in response["Cache-Control"]
+        receipt = response.json()["receipt"]
+        assert receipt["message"] == str(message.id)
+        assert usernames(receipt) == ["arjun"]
+        assert receipt["everyone"] is True
+
+    def test_no_message_gives_null(self, client, maya, room):
+        client.force_login(maya)
+        assert client.get(self.url(room)).json() == {"receipt": None}
+
+    def test_non_member_is_refused_like_summary(self, client, maya, room):
+        stranger = User.objects.create_user("eve", password="pw")
+        client.force_login(stranger)
+        summary = client.get(reverse("chat:summary", args=[room.id]))
+        assert client.get(self.url(room)).status_code == summary.status_code == 404
+
+    def test_anonymous_redirects(self, client, room):
+        assert client.get(self.url(room)).status_code == 302
+
+    def test_post_not_allowed(self, client, maya, room):
+        client.force_login(maya)
+        assert client.post(self.url(room)).status_code == 405
+
+    def test_hidden_viewer_gets_null(self, client, maya, arjun, room):
+        say(room, maya, 1)
+        read(arjun, room, 1)
+        hide(maya, read_receipts=False)
+        client.force_login(maya)
+        assert client.get(self.url(room)).json() == {"receipt": None}
+
+    def test_retargets_after_deleting_newest(self, client, maya, arjun, room):
+        first = say(room, maya, 1)
+        newest = say(room, maya, 3)
+        read(arjun, room, 2)
+        client.force_login(maya)
+        assert client.get(self.url(room)).json()["receipt"]["message"] == str(newest.id)
+        Message.objects.filter(pk=newest.pk).update(deleted_at=at(4))
+        receipt = client.get(self.url(room)).json()["receipt"]
+        assert receipt["message"] == str(first.id)
+        assert usernames(receipt) == ["arjun"]
