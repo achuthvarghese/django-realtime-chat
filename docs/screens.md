@@ -578,13 +578,13 @@ own URL, and `/account/settings/` opens Profile.
 | **Profile** | `/account/settings/profile/` | Your initials avatar, name and read-only @username ("usernames can't be changed"); first name, last name and email (required, validated). Saving shows "Profile saved." |
 | **Appearance** | `/account/settings/appearance/` | The full theme picker. Each change applies at once and is saved to your account, so every device you sign in on uses it. "Saved." confirms; if saving fails the choice still applies on this device. Without JavaScript, a Save button posts the form |
 | **Notifications** | `/account/settings/notifications/` | This device's on/off switch, the events that notify you, and your muted chats (see [below](#settings--notifications)) |
+| **Privacy** | `/account/settings/privacy/` | Share read receipts and Show when I'm online (see [below](#settings--privacy)) |
 | **Security** | `/account/settings/security/` | Change password, recovery codes and sign out of other devices (see [below](#settings--security)) |
 
 The bottom of the Settings side menu shows the release, "Relay 1.2.3"
 (`RELAY_VERSION`, or "Relay dev" outside the image). On phones it is hidden.
 
-More sections (Privacy) are added with the features that need
-them. The palette picked during signup is saved as your first preference.
+More sections are added with the features that need them. The palette picked during signup is saved as your first preference.
 
 ### Settings → Notifications
 
@@ -624,6 +624,22 @@ button waits until something is ticked, the rows go in place, "Unmuted 2
 chats." shows and focus moves to the next row (or to "No muted chats." when
 the list is empty). Without JavaScript it is a plain form that redirects
 back.
+
+### Settings → Privacy
+
+Template `account/templates/account/settings/privacy.html`, script
+`account/static/account/js/settings-privacy.js`. Two checkboxes (both on by
+default), laid out like Notifications:
+
+| Setting (`name`) | Help text |
+| --- | --- |
+| **Share read receipts** (`read_receipts`) | "When off, people won't see when you've read their messages, and you won't see when they've read yours." |
+| **Show when I'm online** (`show_online`) | "When off, you appear offline to everyone, and you won't see who else is online." |
+
+Each box saves when it changes, sending only that field (`field=<name>`);
+"Saved." confirms and the server's answer sets both boxes. If saving fails
+the box goes back and an error shows. Without JavaScript, a **Save privacy
+settings** button posts the form.
 
 ### Settings → Security
 
@@ -679,6 +695,34 @@ password.
 Wrong codes count towards the second-step limit for this account (5 in 15 minutes), the same as at sign-in.
 A lost phone with no recovery code can't be fixed here: an operator removes the
 app (see [deploy.md](./deploy.md#reset-a-users-password)).
+
+## Read receipts
+
+Chat page only, and only if you share receipts (the server sends nothing
+otherwise). One muted line sits right after **your newest own message** (not
+deleted, not a group event) and lines up with the message text. It stays
+absent until someone has read the message:
+
+| Chat | Line |
+| --- | --- |
+| Direct | "Seen" (`<time class="receipt__time" datetime title>`, the full date and time in the tooltip) |
+| Group | A button `.receipt__more`, "Seen by 3" (or "Seen by everyone"), that opens a popover `.receipt__popover` (`role="dialog"`) listing each reader's name and time |
+
+Markup: `<p class="receipt" data-receipt-for="<message id>">`, inside the
+transcript but outside the rows the arrow keys walk. The state comes from the
+`#receipt-data` JSON (`receipt`: `{message, seen_by[], everyone}` or null);
+the room's `seen` frame adds a reader (deduped by username, `everyone` taken
+from the frame) and shows it after a 250 ms pause. A new message from you
+moves the line to it (empty until read), deleting it or clearing history
+removes the line, and loading older history keeps it in place. If someone
+turns receipts off, the line goes away on the next load, not live.
+
+Keyboard: the popover button is in the tab order after the transcript's
+current row; Enter or Space opens the popover and focus moves into it, Escape
+closes it (and only it) and returns focus to the button, as does clicking
+elsewhere or tabbing out. The polite status `#receipt-status` says "Message
+seen" or "Seen by 3" when a live frame changes the line (not on page load).
+On phones and touch screens the button is a 44 px target.
 
 ## Notifications and mute
 
