@@ -194,7 +194,8 @@
     const composerInput = () => document.getElementById("message");
 
     async function postGroup(action, data) {
-        const body = new FormData();
+        // URL-encoded (not FormData): an empty multipart body is a 400 in Django.
+        const body = new URLSearchParams();
         for (const [key, value] of data) body.append(key, value);
         const response = await fetch(`/chat/rooms/${encodeURIComponent(roomIdOf())}/group/${encodeURIComponent(action)}/`, {
             method: "POST",
