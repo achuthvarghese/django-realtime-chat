@@ -468,8 +468,15 @@ close". The list is only for the command name; a command that takes words
   Typing `/invite` or `/leave` and pressing Enter shows "/invite works in
   groups only." (or `/leave`) and sends nothing; `/whisper` shows "Whispers are
   for groups."
-- A `/word` that isn't a command is sent as plain text. So is a command name
-  followed by words it doesn't take, such as `/clear now`.
+- A `/word` that isn't a command is **not sent**: the box keeps your text and
+  an alert reads "Unknown command /wisper. Start with // to send it as text."
+  So does a command followed by words it doesn't take, such as `/clear now`
+  ("/clear doesn’t take any words. Send it on its own."). To send a message
+  that starts with a slash, start it with two: `//usr/bin` is sent as
+  `/usr/bin`. A lone `/` or a slash followed by a non-letter (`/ 5`, `/2`) is
+  plain text. Anything that starts like `/whisper` (even `/whisper@maya hi`, or
+  after spaces or zero-width characters) is always the whisper command, never
+  a plain message.
 - While you're writing a reply, `/me` can't be a reply. The reply bar closes,
   the toast says "/me can’t be a reply.", and the action is sent without a reply.
 
@@ -479,6 +486,10 @@ A whisper is a message in a **group** that only you and the people you pick
 can see. It never appears for anyone else: no row, no placeholder, no unread
 count, no notification, no search hit.
 
+- **Whisper button**: in a group, others' messages have a **Whisper** button
+  in the action bar (also on tap on a touch screen). It puts
+  `/whisper @username ` in the composer and focuses it. `/whisper` is also in
+  the keyboard shortcuts list.
 - **Sending**: type `/whisper `, then `@` and a name. The same `@` list as for
   mentions opens, but only members other than you are offered. Pick one or
   more (`/whisper @maya @lee`), then the text: `/whisper @maya @lee meet at
@@ -486,10 +497,13 @@ count, no notification, no search hit.
   can't whisper to yourself, to someone who isn't in the chat ("@name isn’t in
   this chat."), or to everyone else in the group ("That’s everyone here. Send
   it as a normal message."); in a direct chat you get "Whispers are for
-  groups." The server checks all of this too and its message shows in the same
-  notice (the text you typed comes back into the box).
-- **Whisper mode**: after a whisper goes out, a chip above the composer reads
-  "Whispering to Maya, Lee" with a × button ("Stop whispering"). While it is
+  groups." These refusals, and the server's own, show as an alert (red left
+  edge) that says what to do, e.g. "That’s everyone here. Pick fewer people,
+  or send it as a normal message." Your typed text stays in the box (or comes
+  back into it, with the reply you were writing, when the server refuses).
+- **Whisper mode**: once a whisper you sent with `/whisper` is delivered (not
+  before, so a refusal never leaves it on), a chip above the composer reads
+  "Whispering to Maya, Lee" (names in alphabetical order everywhere) with a × button ("Stop whispering"). While it is
   there, normal text (and `/me`) is sent as a whisper to those people, and the
   placeholder reads "Whisper to Maya, Lee". `/whisper @a @b` with no text
   starts the mode without sending. × or Esc in an empty composer ends it
@@ -501,7 +515,8 @@ count, no notification, no search hit.
   not you) and the placeholder "Whisper reply to ...". The chip isn't needed
   and the typed names aren't sent; the server sets the audience.
 - **No typing indicator** is sent while whisper mode is on, while writing a
-  whisper reply, or while the line starts with `/whisper`.
+  whisper reply, or while the line starts with `/` (so a `/whisper` line never
+  shows "is typing").
 - **In the transcript** a whisper is a dashed, tinted box with a label line in
   real text: "Whisper to Maya, Lee" for the sender, "Whisper to you, Lee" for a
   recipient. A run of whispers from one person to the same people shows the
@@ -509,11 +524,15 @@ count, no notification, no search hit.
   keeps the names from when it was sent. A deleted whisper keeps its style.
   The style uses only theme tokens, so it follows every palette, light and
   dark, and the dashed edge doesn't depend on colour alone.
-- **Room list**: when the latest message you can see is a whisper, its preview
-  starts "Whisper: " (instead of "You: "). Other people's lists don't change.
-  This needs `last_whisper` on the room summary; without it no prefix shows.
-- **Search and palette**: a whisper hit starts with "Whisper to ...: " before
-  the excerpt (needs `whisper_to` on the search result).
+- **Read receipt**: under your newest whisper, "Seen by everyone" never shows.
+  When its whole audience has read it, it names them: "Seen by Maya" for one
+  person, "Seen by both" for two, "Seen by Maya, Lee, Sam" for more; until then
+  "Seen by N".
+- **Room list**: when the latest message you can see is a whisper (the
+  room summary's `last_whisper`), its preview starts "Whisper: " (instead of
+  "You: "). Other people's lists don't change.
+- **Search and palette**: a whisper hit (the result's `whisper_to`) starts with
+  "Whisper to ...: " before the excerpt.
 
 #### When the open room goes away
 
