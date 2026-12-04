@@ -155,6 +155,20 @@ SCRIPT = [
 # "/me" lines, shown as "* Name text": (room, sender, text, minutes before now).
 ACTIONS = [("ops", "maya", "is heading to the war room", 15)]
 
+# Whispers (C3): (room, sender, [recipients], text, minutes before now). Only
+# the sender and the recipients see them: here Anika and Lee never see
+# Maya's whisper to Arjun in Design team. Sent before Arjun's last read, so
+# no unread counts change.
+WHISPERS = [
+    (
+        "design",
+        "maya",
+        ["arjun"],
+        "Can you take the lead on the spacing review? Keep it between us for now.",
+        45,
+    ),
+]
+
 # Filler for the long Design team history, so infinite scroll has pages to
 # load. Spread over the week before the scripted messages.
 FILLER_ROOM = "design"

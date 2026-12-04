@@ -210,6 +210,24 @@ class Command(BaseCommand):
             others = [m for m in members if m.pk != users[sender].pk]
             sync_mentions(message, find_mentions(text, others), new=True)
 
+        for room_key, sender, recipient_names, text, minutes in data.WHISPERS:
+            room = rooms[room_key]
+            recipients = [users[name] for name in recipient_names]
+            message = Message.objects.create(
+                content=text, room=room, user=users[sender], whisper=True
+            )
+            Message.objects.filter(pk=message.pk).update(
+                created_at=now - timedelta(minutes=minutes)
+            )
+            message.whisper_to.add(*recipients)
+            audience = [users[sender], *recipients]
+            message.visible_for.add(*audience)
+            sync_mentions(
+                message,
+                find_mentions(text, recipients),
+                new=True,
+            )
+
         for room_key, actor, text, when in system_rows:
             room = rooms[room_key]
             message = Message.objects.create(

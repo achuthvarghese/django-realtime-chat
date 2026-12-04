@@ -82,8 +82,33 @@ deletes the row, so rejoining starts unmuted. Migration
 | `edited_at` | Set when the author edits the text |
 | `deleted_at` | Set when the author deletes it; `content` is emptied at the same time |
 | `visible_for` | Members who can still see the message. Set to all room members on send; **Clear history** removes the requesting user. Search and every "for you" count need the viewer to be here |
+| `whisper` | True for a whisper (a group message only the sender and chosen recipients see). Plain boolean, default false; set together with `whisper_to` when the message is saved and never changed |
+| `whisper_to` | The recipient snapshot of a whisper (the sender isn't in it). Many-to-many to `User` (`user.whispered_in`); empty for normal messages. Used only for the label ("Whisper to A, B"); never derived from `visible_for`, which clearing history shrinks. If a recipient's account is deleted their row goes and the label shows fewer names |
 | `reply_to` | The message this one replies to, or null. Foreign key to `Message` (`message.replies`), `on_delete=SET_NULL`, indexed. Never changed by an edit |
 | `mentions` | Members named with `@username` in the text. Many-to-many to `User` (`user.mentioned_in`) through [`Mention`](#chatmention); no column of its own |
+
+### Whispers
+
+A whisper is a message with `whisper = true` in a **group** room. Its
+`visible_for` is its audience: the sender plus the recipients who were members
+when it was sent. Every query that shows messages, counts unread, searches,
+quotes, reacts, notifies or builds a preview already works from `visible_for`,
+so a non-recipient gets nothing from a whisper: no history row, no frame, no
+unread or mention count, no notification, no search hit, no preview, no
+receipt. Late joiners are never added, so they never see it. Recipients are
+fixed at send time. Rules enforced when saving (`services.resolve_whisper`):
+recipients are current members other than the sender, at least one, and not
+every other member; direct chats can't carry a whisper, and neither can system
+events (the check constraint `message_system_not_whisper` guards the latter);
+a reply to a whisper is always a whisper to the same people. Mention rows of a
+whisper only name its audience, on save and on edit. Admins get no extra access
+through the app; Django `/admin` shows `content` as for any message.
+
+Migration `chat/0011_message_whisper` adds both fields and the constraint. It
+needs no data migration (existing messages are not whispers).
+
+Room summaries carry `last_whisper`: whether the last message the viewer can
+see is a whisper (the room list may preview it as "Whisper: ...").
 
 One check constraint, `message_reply_valid`, guards replies:
 `reply_to` is null, or the message is a `text` message and doesn't reply to
