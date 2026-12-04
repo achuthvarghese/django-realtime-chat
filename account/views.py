@@ -191,7 +191,11 @@ def login_cancel(request):
 
 @require_POST
 def user_logout(request):
+    # Other tabs of this browser keep their sockets open after the session is
+    # gone; close them so they reconnect, get 4401 and go to sign-in too.
+    session_key = request.session.session_key
     logout(request)
+    sessions.close_session_sockets(session_key)
     return redirect("account:login")
 
 

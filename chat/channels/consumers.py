@@ -29,7 +29,7 @@ from chat.presenters import (
     message_data,
     reactions_for_message,
 )
-from chat.realtime import inbox_group, room_group, user_group
+from chat.realtime import inbox_group, room_group, session_group, user_group
 from core import ratelimit
 
 MAX_MESSAGE_LENGTH = 4000
@@ -98,22 +98,30 @@ WRITE_FRAMES = {
 
 
 async def join_user_group(consumer):
-    """Listen for this user's session revocations (see account/sessions.py)."""
+    """Listen for this user's session revocations (see account/sessions.py),
+    and for sign-out of the browser session this socket was opened with."""
     consumer.user_group_name = user_group(consumer.user.pk)
     await consumer.channel_layer.group_add(
         consumer.user_group_name, consumer.channel_name
     )
+    session_key = getattr(consumer.scope.get("session"), "session_key", None)
+    if session_key:
+        consumer.session_group_name = session_group(session_key)
+        await consumer.channel_layer.group_add(
+            consumer.session_group_name, consumer.channel_name
+        )
 
 
 async def leave_user_group(consumer):
     """Always last in disconnect; a failure here is logged, not raised."""
-    name = getattr(consumer, "user_group_name", None)
-    if not name:
-        return
-    try:
-        await consumer.channel_layer.group_discard(name, consumer.channel_name)
-    except Exception:
-        logger.exception("Could not leave user group: user=%s", consumer.user.pk)
+    for attr in ("session_group_name", "user_group_name"):
+        name = getattr(consumer, attr, None)
+        if not name:
+            continue
+        try:
+            await consumer.channel_layer.group_discard(name, consumer.channel_name)
+        except Exception:
+            logger.exception("Could not leave user group: user=%s", consumer.user.pk)
 
 
 def error_frame(message, code=400, for_frame=None):

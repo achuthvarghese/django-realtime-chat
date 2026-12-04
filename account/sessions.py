@@ -29,11 +29,16 @@ from django.contrib.auth import SESSION_KEY
 from django.contrib.sessions.models import Session
 from django.utils import timezone
 
-from chat.realtime import user_group
+from chat.realtime import session_group, user_group
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["handling_revocation", "revoke_sessions", "user_group"]
+__all__ = [
+    "close_session_sockets",
+    "handling_revocation",
+    "revoke_sessions",
+    "user_group",
+]
 
 _handled = ContextVar("revocation_handled", default=False)
 
@@ -51,6 +56,22 @@ def handling_revocation():
 
 def revocation_handled():
     return _handled.get()
+
+
+def close_session_sockets(session_key):
+    """Close every socket opened with this browser session (its other tabs)
+    with 4001; they reconnect, the server finds the session gone and answers
+    4401, and the page goes to sign-in. Failures are logged, not raised."""
+    if not session_key:
+        return
+    try:
+        layer = get_channel_layer()
+        if layer is not None:
+            async_to_sync(layer.group_send)(
+                session_group(session_key), {"type": "session.revoked"}
+            )
+    except Exception:
+        logger.exception("Could not close the signed-out session's sockets")
 
 
 def revoke_sessions(user, keep_session_key=None):
