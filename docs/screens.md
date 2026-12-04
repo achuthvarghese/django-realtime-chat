@@ -706,7 +706,7 @@ absent until someone has read the message:
 | Chat | Line |
 | --- | --- |
 | Direct | "Seen" (`<time class="receipt__time" datetime title>`, the full date and time in the tooltip) |
-| Group | A button `.receipt__more`, "Seen by 3" (or "Seen by everyone"), that opens a popover `.receipt__popover` (`role="dialog"`) listing each reader's name and time |
+| Group | A button `.receipt__more`, "Seen by 3" (or "Seen by everyone"), that opens a popover `.receipt__popover` (`role="group"`, opens down when there is room, else up) listing each reader's name and time |
 
 Markup: `<p class="receipt" data-receipt-for="<message id>">`, inside the
 transcript but outside the rows the arrow keys walk. The state comes from the

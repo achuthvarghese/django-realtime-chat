@@ -80,6 +80,11 @@
         }
         const count = document.querySelector("[data-presence-count]");
         if (count) {
+            // Someone who hides their status sees nobody online, themselves included.
+            if ("hideOnline" in count.dataset) {
+                count.hidden = true;
+                return;
+            }
             const n = roomMembers.filter((u) => u !== me && online.has(u)).length + 1;
             count.textContent = ` · ${n} online`;
             count.hidden = false;

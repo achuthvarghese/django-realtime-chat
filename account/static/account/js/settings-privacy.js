@@ -9,8 +9,11 @@
     if (!form) return;
     const status = form.querySelector("[data-privacy-status]");
     const csrf = () => document.querySelector('meta[name="csrf-token"]')?.content || "";
+    let clearTimer = null;
     const say = (text, error = false) => {
         if (!status) return;
+        clearTimeout(clearTimer);
+        if (text === "Saved.") clearTimer = setTimeout(() => (status.textContent = ""), 3000);
         status.textContent = text;
         status.classList.toggle("is-error", error);
     };
