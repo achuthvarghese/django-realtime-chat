@@ -9,6 +9,7 @@ and skipped so it can't break the request.
 """
 
 import asyncio
+import hashlib
 import logging
 import weakref
 
@@ -46,6 +47,14 @@ def room_group(room_id):
 def inbox_group(user_pk):
     """Channel layer group for all of one user's inbox sockets."""
     return f"inbox_user_{user_pk}"
+
+
+def session_group(session_key):
+    """Channel layer group for every socket opened with one browser session,
+    so signing out closes that browser's other tabs. The key is a secret, so
+    the group is named by its hash."""
+    digest = hashlib.sha256(session_key.encode()).hexdigest()[:40]
+    return f"session_{digest}"
 
 
 def user_group(user_pk):

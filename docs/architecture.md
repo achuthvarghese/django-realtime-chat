@@ -442,6 +442,10 @@ Failures are logged, not raised, because the password is already saved.
   `keep_session_key`. Before that, they rotate the key
   (`update_session_auth_hash` or `request.session.cycle_key()`), so a copy of
   the old cookie stops working.
+- Sign out (`user_logout`) doesn't revoke other sessions: it calls
+  `sessions.close_session_sockets(key)` with the signed-out session's key, so
+  only that browser's other tabs close (`session_<hash>` group) and go to
+  sign-in.
 - `account/signals.py` runs the same revoke on any `User` save that changes
   the password or turns off `is_active`. That covers the admin, a shell and
   `changepassword`. Code that saves on purpose inside a view wraps the save in
